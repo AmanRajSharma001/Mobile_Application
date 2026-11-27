@@ -1,7 +1,8 @@
-import React from "react";
-import { Text, StyleSheet } from "react-native";
+import React, { useState, useEffect } from "react";
+import { Text, StyleSheet, Platform } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { useTheme } from "../theme";
+import { storageService } from "../services/storageService";
 import ChatListScreen from "../screens/ChatListScreen";
 import StatusScreen from "../screens/StatusScreen";
 import ContactsScreen from "../screens/ContactsScreen";
@@ -11,6 +12,22 @@ const Tab = createBottomTabNavigator();
 
 export const TabNavigator = () => {
   const { colors, fontSize } = useTheme();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    const updateUnread = async () => {
+      try {
+        const chats = await storageService.getChats();
+        const total = chats.reduce(
+          (acc, c) => acc + (Number(c.unreadCount) || 0),
+          0
+        );
+        setUnreadCount(total);
+      } catch (e) {
+      }
+    };
+    updateUnread();
+  }, []);
 
   return (
     <Tab.Navigator
@@ -19,9 +36,9 @@ export const TabNavigator = () => {
         tabBarStyle: {
           backgroundColor: colors.tabBarBg,
           borderTopColor: colors.border,
-          height: 60,
-          paddingBottom: 8,
-          paddingTop: 6,
+          height: Platform.OS === "ios" ? 84 : 64,
+          paddingBottom: Platform.OS === "ios" ? 24 : 8,
+          paddingTop: 8,
         },
         tabBarActiveTintColor: colors.tabBarActive,
         tabBarInactiveTintColor: colors.tabBarInactive,
@@ -36,6 +53,13 @@ export const TabNavigator = () => {
         component={ChatListScreen}
         options={{
           tabBarLabel: "Chats",
+          tabBarBadge: unreadCount > 0 ? unreadCount : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: colors.badgeBg,
+            color: colors.badgeText,
+            fontSize: 11,
+            fontWeight: "700",
+          },
           tabBarIcon: ({ color }) => (
             <Text style={[styles.tabIcon, { color }]}>💬</Text>
           ),
