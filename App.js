@@ -1,24 +1,26 @@
+import React from "react";
 import { StatusBar } from "expo-status-bar";
-import { StyleSheet, Text, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { ThemeProvider, useTheme } from "./src/theme";
+import { AppNavigator } from "./src/navigation";
 
-export default function App() {
+function RootContent() {
+  const { isDarkMode } = useTheme();
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.text}>Chat App</Text>
-      <StatusBar style="auto" />
-    </View>
+    <>
+      <StatusBar style={isDarkMode ? "light" : "dark"} />
+      <AppNavigator />
+    </>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#ffffff",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  text: {
-    fontSize: 24,
-    fontWeight: "bold",
-  },
-});
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <RootContent />
+      </ThemeProvider>
+    </SafeAreaProvider>
+  );
+}
