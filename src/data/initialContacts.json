@@ -1,0 +1,82 @@
+[
+  {
+    "id": 1,
+    "name": "Priya Singh",
+    "avatar": "PS",
+    "about": "Coding is poetry in motion",
+    "phone": "+91 98765 11111",
+    "isOnline": true
+  },
+  {
+    "id": 2,
+    "name": "Rahul Verma",
+    "avatar": "RV",
+    "about": "Available for coffee and code",
+    "phone": "+91 98765 22222",
+    "isOnline": true
+  },
+  {
+    "id": 3,
+    "name": "Sneha Patel",
+    "avatar": "SP",
+    "about": "Exploring React Native & Expo",
+    "phone": "+91 98765 33333",
+    "isOnline": false
+  },
+  {
+    "id": 4,
+    "name": "Vikram Mehta",
+    "avatar": "VM",
+    "about": "Busy debugging mobile layouts",
+    "phone": "+91 98765 44444",
+    "isOnline": false
+  },
+  {
+    "id": 5,
+    "name": "Neha Gupta",
+    "avatar": "NG",
+    "about": "Always learning new things",
+    "phone": "+91 98765 55555",
+    "isOnline": true
+  },
+  {
+    "id": 6,
+    "name": "Arjun Kapoor",
+    "avatar": "AK",
+    "about": "Building world class mobile apps",
+    "phone": "+91 98765 66666",
+    "isOnline": true
+  },
+  {
+    "id": 7,
+    "name": "Ananya Yadav",
+    "avatar": "AY",
+    "about": "Design meets code",
+    "phone": "+91 98765 77777",
+    "isOnline": false
+  },
+  {
+    "id": 8,
+    "name": "Rohit Joshi",
+    "avatar": "RJ",
+    "about": "In a meeting",
+    "phone": "+91 98765 88888",
+    "isOnline": true
+  },
+  {
+    "id": 9,
+    "name": "Isha Malhotra",
+    "avatar": "IM",
+    "about": "At the gym 🏋️",
+    "phone": "+91 98765 99999",
+    "isOnline": false
+  },
+  {
+    "id": 10,
+    "name": "Karan Mishra",
+    "avatar": "KM",
+    "about": "Sleeping... Do not disturb",
+    "phone": "+91 98765 00000",
+    "isOnline": false
+  }
+]

@@ -1,0 +1,42 @@
+[
+  {
+    "id": 1,
+    "userName": "Priya Singh",
+    "avatar": "PS",
+    "updatedAt": "15 minutes ago",
+    "content": "Just shipped the mobile navigation module! 🚀",
+    "bgColor": "#1f7aec"
+  },
+  {
+    "id": 2,
+    "userName": "Rahul Verma",
+    "avatar": "RV",
+    "updatedAt": "42 minutes ago",
+    "content": "React Native + Expo is awesome for fast iteration ✨",
+    "bgColor": "#8b5cf6"
+  },
+  {
+    "id": 3,
+    "userName": "Sneha Patel",
+    "avatar": "SP",
+    "updatedAt": "2 hours ago",
+    "content": "Morning coffee & code review ☕📱",
+    "bgColor": "#10b981"
+  },
+  {
+    "id": 4,
+    "userName": "Neha Gupta",
+    "avatar": "NG",
+    "updatedAt": "4 hours ago",
+    "content": "Theme switching with AsyncStorage working cleanly!",
+    "bgColor": "#f59e0b"
+  },
+  {
+    "id": 5,
+    "userName": "Arjun Kapoor",
+    "avatar": "AK",
+    "updatedAt": "6 hours ago",
+    "content": "Hackathon weekend begins now! 💻🔥",
+    "bgColor": "#ef4444"
+  }
+]
