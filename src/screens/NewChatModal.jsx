@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   StyleSheet,
   View,
@@ -9,170 +9,168 @@ import {
   Platform,
 } from "react-native";
 import { useTheme } from "../theme";
+import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
 import {
   Avatar,
-  Input,
-  Button,
-  IconButton,
-  Divider,
+  SearchBar,
   LoadingIndicator,
+  EmptyState,
+  ErrorBanner,
 } from "../components/common";
 
 export default function NewChatModal({ navigation }) {
   const { colors, spacing, fontSize, fontWeight } = useTheme();
 
-  const [contacts, setContacts] = useState([]);
-  const [recipientName, setRecipientName] = useState("");
-  const [initialMessage, setInitialMessage] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
+  const [startingChatId, setStartingChatId] = useState(null);
+  const [error, setError] = useState(null);
 
-  useEffect(() => {
-    const load = async () => {
+  const fetchUsers = useCallback(async (query = "") => {
+    try {
+      setError(null);
+      const data = await apiService.searchUsers(query);
+      setUsers(data);
+    } catch (err) {
       try {
-        const data = await storageService.getContacts();
-        setContacts(data);
+        const contacts = await storageService.getContacts();
+        const filtered = contacts.filter((c) =>
+          !query.trim() || c.name.toLowerCase().includes(query.toLowerCase().trim())
+        );
+        setUsers(filtered);
       } catch (e) {
-      } finally {
-        setLoading(false);
+        setError("Failed to discover users.");
       }
-    };
-    load();
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleCreateChat = async (nameToUse, msgToUse) => {
-    const targetName = (nameToUse || recipientName).trim();
-    if (!targetName) {
-      setError("Please enter or select a recipient name.");
-      return;
-    }
+  useEffect(() => {
+    fetchUsers("");
+  }, [fetchUsers]);
 
-    setSubmitting(true);
-    setError("");
+  const handleSearchChange = (text) => {
+    setSearchQuery(text);
+    fetchUsers(text);
+  };
 
+  const handleSelectUser = async (targetUser) => {
+    setStartingChatId(targetUser.id);
     try {
-      const chat = await storageService.createChat({
-        name: targetName,
-        initialMessage: (msgToUse || initialMessage).trim(),
+      const conv = await apiService.createChat(targetUser.id, targetUser.username);
+      navigation.goBack();
+      navigation.navigate("IndividualChat", {
+        chatId: conv.id,
+        partnerId: targetUser.id,
+        name: targetUser.name,
+        avatar: targetUser.avatar,
+        avatarColor: targetUser.avatar_color,
+        isOnline: Boolean(targetUser.online),
+        lastSeen: targetUser.last_seen,
       });
-
-      if (chat) {
+    } catch (err) {
+      try {
+        const chat = await storageService.createChat({
+          name: targetUser.name,
+        });
         navigation.goBack();
         navigation.navigate("IndividualChat", {
           chatId: chat.id,
           name: chat.name,
           avatar: chat.avatar,
         });
-      } else {
-        setError("Unable to initiate conversation. Please try again.");
+      } catch (fallbackErr) {
+        setError(err.message || "Failed to start conversation.");
       }
-    } catch (err) {
-      setError("An unexpected error occurred.");
     } finally {
-      setSubmitting(false);
+      setStartingChatId(null);
     }
   };
-
-  const handleSelectContact = (contact) => {
-    handleCreateChat(contact.name, initialMessage);
-  };
-
-  if (loading) {
-    return (
-      <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <LoadingIndicator message="Loading contacts..." />
-      </View>
-    );
-  }
 
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
-      <View style={[styles.formCard, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-        <Input
-          label="Recipient Name"
-          placeholder="Enter person's name or choose below"
-          value={recipientName}
-          onChangeText={(val) => {
-            setRecipientName(val);
-            setError("");
+      <View style={[styles.searchSection, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+        <SearchBar
+          value={searchQuery}
+          onChangeText={handleSearchChange}
+          placeholder="Search by name, username or phone..."
+        />
+      </View>
+
+      {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
+
+      {loading ? (
+        <LoadingIndicator message="Finding users..." />
+      ) : (
+        <FlatList
+          data={users}
+          keyExtractor={(item) => String(item.id)}
+          contentContainerStyle={users.length === 0 ? styles.emptyContainer : styles.listContent}
+          renderItem={({ item }) => {
+            const isStarting = startingChatId === item.id;
+            return (
+              <Pressable
+                onPress={() => handleSelectUser(item)}
+                disabled={isStarting}
+                style={({ pressed }) => [
+                  styles.userRow,
+                  {
+                    backgroundColor: pressed ? colors.surfaceSubtle : colors.surface,
+                    borderBottomColor: colors.border,
+                    opacity: isStarting ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <Avatar
+                  text={item.name}
+                  size={46}
+                  isOnline={Boolean(item.online)}
+                  backgroundColor={item.avatar_color}
+                />
+                <View style={styles.userInfo}>
+                  <View style={styles.nameRow}>
+                    <Text
+                      style={[
+                        styles.userName,
+                        { color: colors.text, fontSize: fontSize.subhead, fontWeight: fontWeight.semibold },
+                      ]}
+                    >
+                      {item.name}
+                    </Text>
+                    {item.username ? (
+                      <Text style={[styles.userHandle, { color: colors.textSecondary, fontSize: fontSize.caption }]}>
+                        @{item.username}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text
+                    style={[styles.userAbout, { color: colors.textSecondary, fontSize: fontSize.small }]}
+                    numberOfLines={1}
+                  >
+                    {item.about || "Available"}
+                  </Text>
+                </View>
+                <Text style={[styles.actionBadge, { color: colors.primary }]}>
+                  {isStarting ? "Opening..." : "Chat ➔"}
+                </Text>
+              </Pressable>
+            );
           }}
-          error={error}
+          ListEmptyComponent={
+            <EmptyState
+              icon="🔍"
+              title="No users found"
+              description={`No registered users match "${searchQuery}".`}
+            />
+          }
         />
-
-        <Input
-          label="First Message (Optional)"
-          placeholder="Say hello, share an idea..."
-          value={initialMessage}
-          onChangeText={setInitialMessage}
-          multiline
-          numberOfLines={2}
-        />
-
-        <Button
-          title="Start Conversation"
-          variant="primary"
-          onPress={() => handleCreateChat()}
-          loading={submitting}
-          fullWidth={true}
-          style={styles.submitBtn}
-        />
-      </View>
-
-      <View style={styles.contactsHeader}>
-        <Text
-          style={[
-            styles.contactsTitle,
-            { color: colors.textSecondary, fontSize: fontSize.small },
-          ]}
-        >
-          OR SELECT FROM CONTACTS ({contacts.length})
-        </Text>
-      </View>
-
-      <FlatList
-        data={contacts}
-        keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() => handleSelectContact(item)}
-            style={({ pressed }) => [
-              styles.contactRow,
-              {
-                backgroundColor: pressed ? colors.surfaceSubtle : colors.surface,
-                borderBottomColor: colors.border,
-              },
-            ]}
-          >
-            <Avatar text={item.name} size={42} isOnline={item.isOnline} />
-            <View style={styles.contactInfo}>
-              <Text
-                style={[
-                  styles.contactName,
-                  { color: colors.text, fontSize: fontSize.body },
-                ]}
-              >
-                {item.name}
-              </Text>
-              <Text
-                style={[
-                  styles.contactAbout,
-                  { color: colors.textSecondary, fontSize: fontSize.small },
-                ]}
-                numberOfLines={1}
-              >
-                {item.about}
-              </Text>
-            </View>
-            <Text style={[styles.arrow, { color: colors.primary }]}>➔</Text>
-          </Pressable>
-        )}
-        contentContainerStyle={styles.listContent}
-      />
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -181,44 +179,45 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  formCard: {
-    padding: 16,
+  searchSection: {
+    paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  submitBtn: {
-    marginTop: 8,
+  listContent: {
+    paddingBottom: 24,
   },
-  contactsHeader: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 8,
+  emptyContainer: {
+    flexGrow: 1,
+    justifyContent: "center",
   },
-  contactsTitle: {
-    fontWeight: "700",
-    letterSpacing: 0.5,
-  },
-  contactRow: {
+  userRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  contactInfo: {
+  userInfo: {
     flex: 1,
     marginLeft: 12,
   },
-  contactName: {
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  userName: {
     fontWeight: "600",
   },
-  contactAbout: {
+  userHandle: {
+    fontStyle: "italic",
+  },
+  userAbout: {
     marginTop: 2,
   },
-  arrow: {
-    fontSize: 16,
+  actionBadge: {
+    fontWeight: "700",
+    fontSize: 13,
     marginLeft: 8,
-  },
-  listContent: {
-    paddingBottom: 24,
   },
 });
