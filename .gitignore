@@ -20,3 +20,7 @@ yarn-error.*
 *.tsbuildinfo
 /ios
 /android
+server/node_modules/
+server/chat.db
+server/chat.db-wal
+server/chat.db-shm
