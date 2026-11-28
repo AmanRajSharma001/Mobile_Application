@@ -74,6 +74,13 @@ export const apiService = {
     }
   },
 
+  async changePassword(currentPassword, newPassword) {
+    return request("/api/auth/password", {
+      method: "PUT",
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+  },
+
   async searchUsers(query = "") {
     return request(`/api/users/search?q=${encodeURIComponent(query)}`);
   },

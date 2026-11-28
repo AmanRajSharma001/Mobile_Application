@@ -126,4 +126,32 @@ router.post("/logout", authenticateToken, (req, res) => {
   res.json({ message: "Logged out successfully" });
 });
 
+router.put("/password", authenticateToken, (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ error: "Current password and new password are required" });
+  }
+
+  if (String(newPassword).length < 6) {
+    return res.status(400).json({ error: "New password must be at least 6 characters" });
+  }
+
+  const userRow = db.prepare("SELECT password_hash FROM users WHERE id = ?").get(req.user.id);
+  if (!userRow) {
+    return res.status(404).json({ error: "User not found" });
+  }
+
+  const isMatch = bcrypt.compareSync(String(currentPassword), userRow.password_hash);
+  if (!isMatch) {
+    return res.status(401).json({ error: "Current password is incorrect" });
+  }
+
+  const salt = bcrypt.genSaltSync(10);
+  const newHash = bcrypt.hashSync(String(newPassword), salt);
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(newHash, req.user.id);
+
+  res.json({ message: "Password updated successfully" });
+});
+
 export default router;
