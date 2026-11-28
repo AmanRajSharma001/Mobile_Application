@@ -158,5 +158,21 @@ export const apiService = {
     return request(`/api/chats/${id}`, {
       method: "DELETE"
     });
+  },
+
+  async checkHealth() {
+    return request("/api/health");
+  },
+
+  async getBlockedUsers() {
+    return request("/api/users/blocked");
+  },
+
+  async blockUser(userId) {
+    return request(`/api/users/block/${userId}`, { method: "POST" });
+  },
+
+  async unblockUser(userId) {
+    return request(`/api/users/block/${userId}`, { method: "DELETE" });
   }
 };

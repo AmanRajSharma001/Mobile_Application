@@ -43,6 +43,7 @@ export default function SettingsScreen({ navigation }) {
   const [serverUrl, setServerUrl] = useState(getApiBaseUrl());
   const [serverModalVisible, setServerModalVisible] = useState(false);
   const [editServerText, setEditServerText] = useState(getApiBaseUrl());
+  const [serverStatus, setServerStatus] = useState("unknown");
 
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editName, setEditName] = useState("");
@@ -173,7 +174,18 @@ export default function SettingsScreen({ navigation }) {
     const clean = await setCustomServerUrl(editServerText);
     setServerUrl(clean);
     setServerModalVisible(false);
+    setServerStatus("unknown");
     Alert.alert("Server Updated", `Backend target set to:\n${clean}`);
+  };
+
+  const handleTestServerConnection = async () => {
+    setServerStatus("checking");
+    try {
+      await apiService.checkHealth();
+      setServerStatus("connected");
+    } catch (e) {
+      setServerStatus("error");
+    }
   };
 
   const handleLogout = () => {
@@ -278,8 +290,29 @@ export default function SettingsScreen({ navigation }) {
             <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
               {serverUrl}
             </Text>
+            {serverStatus !== "unknown" && (
+              <Text style={[styles.settingSub, {
+                color: serverStatus === "connected" ? colors.success : serverStatus === "checking" ? colors.warning : colors.danger,
+                fontWeight: "600",
+                marginTop: 2,
+              }]}>
+                {serverStatus === "connected" ? "● Connected" : serverStatus === "checking" ? "● Checking..." : "● Unreachable"}
+              </Text>
+            )}
           </View>
           <Text style={[styles.arrowIndicator, { color: colors.primary }]}>Change ➔</Text>
+        </Pressable>
+
+        <Divider marginVertical={8} />
+
+        <Pressable style={styles.settingRow} onPress={handleTestServerConnection}>
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Test Connection</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Verify the backend server is reachable
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.accent }]}>Test ➔</Text>
         </Pressable>
 
         <Divider marginVertical={10} />
