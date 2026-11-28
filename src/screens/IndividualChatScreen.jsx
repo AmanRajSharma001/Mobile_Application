@@ -310,10 +310,27 @@ export default function IndividualChatScreen({ route, navigation }) {
         <Pressable
           style={styles.headerProfile}
           onPress={() => {
-            Alert.alert(
-              displayName,
-              `Contact: ${displayName}\nStatus: ${partnerOnline ? "Online" : partnerLastSeen}`
-            );
+            if (partnerId) {
+              navigation.navigate("UserProfile", {
+                user: {
+                  id: partnerId,
+                  chatId,
+                  name: displayName,
+                  username: chat?.partnerUsername,
+                  phone: chat?.partnerPhone,
+                  about: chat?.partnerAbout,
+                  avatar: chat?.avatar || initialAvatar,
+                  avatarColor: displayAvatarColor,
+                  isOnline: partnerOnline,
+                  lastSeen: partnerLastSeen,
+                },
+              });
+            } else {
+              Alert.alert(
+                displayName,
+                `Contact: ${displayName}\nStatus: ${partnerOnline ? "Online" : partnerLastSeen}`
+              );
+            }
           }}
         >
           <Avatar

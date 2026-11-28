@@ -5,19 +5,28 @@ import { apiService } from "../services/apiService";
 import { ScreenContainer, Avatar, Card, Divider, Button, IconButton } from "../components/common";
 
 export default function UserProfileScreen({ route, navigation }) {
-  const { user } = route.params;
-  const { colors, spacing, fontSize, fontWeight } = useTheme();
+  const user = route.params?.user || {};
+  const { colors, fontSize } = useTheme();
 
-  const handleMessage = () => {
-    navigation.navigate("IndividualChat", {
-      chatId: user.chatId || user.id,
-      partnerId: user.id,
-      name: user.name,
-      avatar: user.avatar,
-      avatarColor: user.avatar_color,
-      isOnline: user.isOnline,
-      lastSeen: user.lastSeen,
-    });
+  const handleMessage = async () => {
+    try {
+      let targetChatId = user.chatId;
+      if (!targetChatId && user.id) {
+        const conv = await apiService.createChat(user.id, user.username);
+        targetChatId = conv.id;
+      }
+      navigation.navigate("IndividualChat", {
+        chatId: targetChatId,
+        partnerId: user.id,
+        name: user.name,
+        avatar: user.avatar,
+        avatarColor: user.avatarColor || user.avatar_color,
+        isOnline: user.isOnline,
+        lastSeen: user.lastSeen,
+      });
+    } catch (e) {
+      Alert.alert("Error", "Could not open conversation.");
+    }
   };
 
   const handleBlock = () => {

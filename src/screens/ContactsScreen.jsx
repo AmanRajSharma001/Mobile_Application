@@ -34,7 +34,7 @@ function getAvatarColor(str) {
 }
 
 export default function ContactsScreen({ navigation }) {
-  const { colors, spacing, fontSize } = useTheme();
+  const { colors, fontSize } = useTheme();
   const { user } = useAuth();
 
   const [users, setUsers] = useState([]);
@@ -85,14 +85,17 @@ export default function ContactsScreen({ navigation }) {
   }, [user?.id, loadUsers]);
 
   const handleStartChat = async (contact) => {
+    const contactName = contact.name || contact.username;
+    const contactColor = contact.avatar_color || getAvatarColor(contact.username);
     try {
-      const chat = await apiService.createChat(contact.id);
+      const chat = await apiService.createChat(contact.id, contact.username);
       navigation.navigate("IndividualChat", {
         chatId: chat.id,
-        name: contact.display_name || contact.username,
+        name: contactName,
         partnerId: contact.id,
-        avatarColor: getAvatarColor(contact.username),
-        isOnline: contact.is_online === 1,
+        avatar: contact.avatar,
+        avatarColor: contactColor,
+        isOnline: Boolean(contact.online),
         lastSeen: contact.last_seen,
       });
     } catch (e) {
@@ -101,13 +104,20 @@ export default function ContactsScreen({ navigation }) {
   };
 
   const handleViewProfile = (contact) => {
+    const contactName = contact.name || contact.username;
+    const contactColor = contact.avatar_color || getAvatarColor(contact.username);
     navigation.navigate("UserProfile", {
-      userId: contact.id,
-      name: contact.display_name || contact.username,
-      username: contact.username,
-      avatarColor: getAvatarColor(contact.username),
-      isOnline: contact.is_online === 1,
-      lastSeen: contact.last_seen,
+      user: {
+        id: contact.id,
+        name: contactName,
+        username: contact.username,
+        phone: contact.phone,
+        about: contact.about,
+        avatar: contact.avatar,
+        avatarColor: contactColor,
+        isOnline: Boolean(contact.online),
+        lastSeen: contact.last_seen,
+      },
     });
   };
 
@@ -162,52 +172,63 @@ export default function ContactsScreen({ navigation }) {
               tintColor={colors.primary}
             />
           }
-          renderItem={({ item }) => (
-            <Pressable
-              style={({ pressed }) => [
-                styles.contactItem,
-                {
-                  backgroundColor: pressed ? colors.surfaceSubtle : colors.card,
-                  borderBottomColor: colors.borderLight,
-                },
-              ]}
-              onPress={() => handleStartChat(item)}
-              onLongPress={() => handleViewProfile(item)}
-            >
-              <View style={styles.avatarWrapper}>
-                <Avatar
-                  text={(item.display_name || item.username || "?").slice(0, 2).toUpperCase()}
-                  size={50}
-                  backgroundColor={getAvatarColor(item.username)}
-                />
-                {item.is_online === 1 && (
-                  <View style={[styles.onlineDot, { backgroundColor: colors.online, borderColor: colors.card }]} />
-                )}
-              </View>
+          renderItem={({ item }) => {
+            const contactName = item.name || item.username || "User";
+            const contactColor = item.avatar_color || getAvatarColor(item.username);
+            const isOnline = Boolean(item.online);
 
-              <View style={styles.contactDetails}>
-                <Text style={[styles.contactName, { color: colors.text, fontSize: fontSize.body }]}>
-                  {item.display_name || item.username}
-                </Text>
-                <Text style={[styles.contactUsername, { color: colors.textSecondary, fontSize: fontSize.caption }]}>
-                  @{item.username}
-                </Text>
-                {item.about ? (
-                  <Text style={[styles.contactAbout, { color: colors.textMuted, fontSize: fontSize.caption }]} numberOfLines={1}>
-                    {item.about}
-                  </Text>
-                ) : null}
-              </View>
-
+            return (
               <Pressable
-                style={[styles.chatBtn, { backgroundColor: colors.primaryLight }]}
+                style={({ pressed }) => [
+                  styles.contactItem,
+                  {
+                    backgroundColor: pressed ? colors.surfaceSubtle : colors.card,
+                    borderBottomColor: colors.borderLight,
+                  },
+                ]}
                 onPress={() => handleStartChat(item)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                onLongPress={() => handleViewProfile(item)}
               >
-                <Text style={[styles.chatBtnText, { color: colors.primary }]}>Message</Text>
+                <Avatar
+                  text={contactName}
+                  size={50}
+                  backgroundColor={contactColor}
+                  isOnline={isOnline}
+                />
+
+                <View style={styles.contactDetails}>
+                  <Text style={[styles.contactName, { color: colors.text, fontSize: fontSize.body }]}>
+                    {contactName}
+                  </Text>
+                  <Text style={[styles.contactUsername, { color: colors.textSecondary, fontSize: fontSize.caption }]}>
+                    @{item.username}
+                  </Text>
+                  {item.about ? (
+                    <Text style={[styles.contactAbout, { color: colors.textMuted, fontSize: fontSize.caption }]} numberOfLines={1}>
+                      {item.about}
+                    </Text>
+                  ) : null}
+                </View>
+
+                <View style={styles.contactActions}>
+                  <Pressable
+                    style={[styles.infoBtn, { backgroundColor: colors.surfaceSubtle }]}
+                    onPress={() => handleViewProfile(item)}
+                    hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                  >
+                    <Text style={[styles.infoBtnText, { color: colors.textSecondary }]}>Info</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.chatBtn, { backgroundColor: colors.primaryLight }]}
+                    onPress={() => handleStartChat(item)}
+                    hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+                  >
+                    <Text style={[styles.chatBtnText, { color: colors.primary }]}>Message</Text>
+                  </Pressable>
+                </View>
               </Pressable>
-            </Pressable>
-          )}
+            );
+          }}
           contentContainerStyle={
             users.length === 0 ? styles.emptyContainer : styles.listContent
           }
@@ -275,18 +296,6 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  avatarWrapper: {
-    position: "relative",
-  },
-  onlineDot: {
-    position: "absolute",
-    bottom: 1,
-    right: 1,
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 2,
-  },
   contactDetails: {
     flex: 1,
     marginLeft: 14,
@@ -301,11 +310,25 @@ const styles = StyleSheet.create({
   contactAbout: {
     marginTop: 2,
   },
+  contactActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginLeft: 8,
+    gap: 6,
+  },
+  infoBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 18,
+  },
+  infoBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
   chatBtn: {
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
-    marginLeft: 8,
   },
   chatBtnText: {
     fontSize: 13,

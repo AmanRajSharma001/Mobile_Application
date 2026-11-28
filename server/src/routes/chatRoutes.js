@@ -200,6 +200,9 @@ router.get("/:id", (req, res) => {
   res.json({
     id: conv.id,
     partnerId,
+    partnerUsername: partner.username,
+    partnerPhone: partner.phone,
+    partnerAbout: partner.about,
     name: partner.name,
     avatar: partner.avatar,
     avatarColor: partner.avatar_color,
