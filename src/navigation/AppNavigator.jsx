@@ -2,14 +2,23 @@ import React from "react";
 import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useTheme } from "../theme";
+import { useAuth } from "../context/AuthContext";
+import { navigationRef } from "./navigationRef";
 import { TabNavigator } from "./TabNavigator";
 import IndividualChatScreen from "../screens/IndividualChatScreen";
 import NewChatModal from "../screens/NewChatModal";
+import LoginScreen from "../screens/LoginScreen";
+import RegisterScreen from "../screens/RegisterScreen";
+import ArchivedChatsScreen from "../screens/ArchivedChatsScreen";
+import BlockedUsersScreen from "../screens/BlockedUsersScreen";
+import UserProfileScreen from "../screens/UserProfileScreen";
+import { LoadingIndicator, ScreenContainer } from "../components/common";
 
 const Stack = createNativeStackNavigator();
 
 export const AppNavigator = () => {
   const { isDarkMode, colors } = useTheme();
+  const { isAuthenticated, isLoading } = useAuth();
 
   const navigationTheme = {
     ...(isDarkMode ? DarkTheme : DefaultTheme),
@@ -23,8 +32,16 @@ export const AppNavigator = () => {
     },
   };
 
+  if (isLoading) {
+    return (
+      <ScreenContainer>
+        <LoadingIndicator message="Initializing ChatApp..." />
+      </ScreenContainer>
+    );
+  }
+
   return (
-    <NavigationContainer theme={navigationTheme}>
+    <NavigationContainer theme={navigationTheme} ref={navigationRef}>
       <Stack.Navigator
         screenOptions={{
           headerStyle: {
@@ -38,27 +55,81 @@ export const AppNavigator = () => {
           headerShadowVisible: false,
         }}
       >
-        <Stack.Screen
-          name="MainTabs"
-          component={TabNavigator}
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
-          name="IndividualChat"
-          component={IndividualChatScreen}
-          options={{
-            headerShown: false,
-          }}
-        />
-        <Stack.Screen
-          name="NewChatModal"
-          component={NewChatModal}
-          options={{
-            presentation: "modal",
-            title: "New Conversation",
-            headerShown: true,
-          }}
-        />
+        {!isAuthenticated ? (
+          <>
+            <Stack.Screen
+              name="Login"
+              component={LoginScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="Register"
+              component={RegisterScreen}
+              options={{
+                title: "Create Account",
+                headerShown: true,
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <Stack.Screen
+              name="MainTabs"
+              component={TabNavigator}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="IndividualChat"
+              component={IndividualChatScreen}
+              options={{
+                headerShown: false,
+              }}
+            />
+            <Stack.Screen
+              name="NewChatModal"
+              component={NewChatModal}
+              options={{
+                presentation: "modal",
+                title: "New Conversation",
+                headerShown: true,
+              }}
+            />
+            <Stack.Screen
+              name="ArchivedChats"
+              component={ArchivedChatsScreen}
+              options={{
+                headerShown: false,
+              }}
+            />
+            <Stack.Screen
+              name="BlockedUsers"
+              component={BlockedUsersScreen}
+              options={{
+                headerShown: false,
+              }}
+            />
+            <Stack.Screen
+              name="UserProfile"
+              component={UserProfileScreen}
+              options={{
+                headerShown: false,
+              }}
+            />
+            <Stack.Screen
+              name="Login"
+              component={LoginScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="Register"
+              component={RegisterScreen}
+              options={{
+                title: "Create Account",
+                headerShown: true,
+              }}
+            />
+          </>
+        )}
       </Stack.Navigator>
     </NavigationContainer>
   );

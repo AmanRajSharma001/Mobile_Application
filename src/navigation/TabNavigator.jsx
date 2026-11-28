@@ -1,8 +1,11 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Text, StyleSheet, Platform } from "react-native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { useTheme } from "../theme";
+import { useAuth } from "../context/AuthContext";
+import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
+import { socketService } from "../services/socketService";
 import ChatListScreen from "../screens/ChatListScreen";
 import StatusScreen from "../screens/StatusScreen";
 import ContactsScreen from "../screens/ContactsScreen";
@@ -12,22 +15,47 @@ const Tab = createBottomTabNavigator();
 
 export const TabNavigator = () => {
   const { colors, fontSize } = useTheme();
+  const { isAuthenticated } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
 
-  useEffect(() => {
-    const updateUnread = async () => {
-      try {
-        const chats = await storageService.getChats();
-        const total = chats.reduce(
-          (acc, c) => acc + (Number(c.unreadCount) || 0),
-          0
-        );
-        setUnreadCount(total);
-      } catch (e) {
+  const updateUnread = useCallback(async () => {
+    try {
+      if (isAuthenticated) {
+        try {
+          const remoteChats = await apiService.getChats();
+          const total = remoteChats.reduce(
+            (acc, c) => acc + (Number(c.unreadCount) || 0),
+            0
+          );
+          setUnreadCount(total);
+          return;
+        } catch (netErr) {
+        }
       }
-    };
+      const localChats = await storageService.getChats();
+      const total = localChats.reduce(
+        (acc, c) => acc + (Number(c.unreadCount) || 0),
+        0
+      );
+      setUnreadCount(total);
+    } catch (e) {
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
     updateUnread();
-  }, []);
+    const unsubReceive = socketService.on("message:receive", () => {
+      setUnreadCount((prev) => prev + 1);
+    });
+    const unsubRead = socketService.on("message:read", () => {
+      updateUnread();
+    });
+
+    return () => {
+      unsubReceive();
+      unsubRead();
+    };
+  }, [updateUnread]);
 
   return (
     <Tab.Navigator
