@@ -7,27 +7,36 @@ import { AppNavigator } from "./src/navigation";
 import { notificationService } from "./src/services/notificationService";
 import { navigationRef } from "./src/navigation/navigationRef";
 
+function navigateToChat(data) {
+  if (!data?.conversationId) return;
+  if (navigationRef.isReady()) {
+    navigationRef.navigate("IndividualChat", {
+      chatId: data.conversationId,
+      name: data.senderName || "Chat",
+    });
+  }
+}
+
 function RootContent() {
   const { isDarkMode } = useTheme();
 
   useEffect(() => {
-    const subscription = notificationService.addNotificationResponseReceivedListener(
+    const foregroundSub = notificationService.addNotificationResponseReceivedListener(
       (response) => {
         const data = response.notification?.request?.content?.data || {};
-        const conversationId = data.conversationId;
-        const senderName = data.senderName || "Chat";
-
-        if (conversationId && navigationRef.isReady()) {
-          navigationRef.navigate("IndividualChat", {
-            chatId: conversationId,
-            name: senderName,
-          });
-        }
+        navigateToChat(data);
       }
     );
 
+    notificationService.getLastNotificationResponseAsync().then((response) => {
+      if (response?.notification?.request?.content?.data) {
+        const data = response.notification.request.content.data;
+        setTimeout(() => navigateToChat(data), 500);
+      }
+    });
+
     return () => {
-      subscription.remove();
+      foregroundSub.remove();
     };
   }, []);
 

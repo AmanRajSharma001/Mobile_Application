@@ -111,5 +111,20 @@ export const notificationService = {
 
   addNotificationResponseReceivedListener(callback) {
     return Notifications.addNotificationResponseReceivedListener(callback);
+  },
+
+  async getLastNotificationResponseAsync() {
+    try {
+      return await Notifications.getLastNotificationResponseAsync();
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async dismissAllNotificationsAsync() {
+    try {
+      await Notifications.dismissAllNotificationsAsync();
+    } catch (e) {
+    }
   }
 };
