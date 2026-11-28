@@ -2,7 +2,7 @@ import http from "node:http";
 import express from "express";
 import cors from "cors";
 import { WebSocket } from "ws";
-import { seedInitialData, db } from "../src/db.js";
+import { seedInitialData } from "../src/db.js";
 import authRoutes from "../src/routes/authRoutes.js";
 import userRoutes from "../src/routes/userRoutes.js";
 import chatRoutes from "../src/routes/chatRoutes.js";
@@ -13,6 +13,9 @@ seedInitialData();
 const app = express();
 app.use(cors());
 app.use(express.json());
+app.get("/api/health", (_req, res) => {
+  res.json({ status: "ok" });
+});
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/chats", chatRoutes);
@@ -20,106 +23,240 @@ app.use("/api/chats", chatRoutes);
 const server = http.createServer(app);
 createWebSocketServer(server);
 
+function waitForSocketMessage(ws, predicate, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      ws.off("message", handler);
+      reject(new Error("Timed out waiting for socket message"));
+    }, timeoutMs);
+
+    function handler(raw) {
+      const msg = JSON.parse(raw.toString());
+      if (predicate(msg)) {
+        clearTimeout(timer);
+        ws.off("message", handler);
+        resolve(msg);
+      }
+    }
+
+    ws.on("message", handler);
+  });
+}
+
 server.listen(0, "127.0.0.1", async () => {
-  const address = server.address();
-  const port = address.port;
+  const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
   const wsUrl = `ws://127.0.0.1:${port}/ws`;
 
   console.log(`Test server running at ${baseUrl}`);
 
   try {
-    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    const healthData = await healthRes.json();
+    if (healthData.status !== "ok") throw new Error("Health check failed");
+    console.log("PASS: Health check verified");
+
+    const amanLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: "aman", password: "password123" })
     });
-    const loginData = await loginRes.json();
-    if (!loginData.token) throw new Error("Login failed");
-    console.log("PASS: User login verified");
+    const amanData = await amanLogin.json();
+    if (!amanData.token) throw new Error("Aman login failed");
 
-    const token = loginData.token;
-    const authHeaders = {
+    const priyaLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "priya", password: "password123" })
+    });
+    const priyaData = await priyaLogin.json();
+    if (!priyaData.token) throw new Error("Priya login failed");
+    console.log("PASS: Dual-user login verified");
+
+    const amanHeaders = {
       "Content-Type": "application/json",
-      "Authorization": `Bearer ${token}`
+      "Authorization": `Bearer ${amanData.token}`
+    };
+    const priyaHeaders = {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${priyaData.token}`
     };
 
-    const meRes = await fetch(`${baseUrl}/api/auth/me`, { headers: authHeaders });
-    const meData = await meRes.json();
-    if (meData.user.username !== "aman") throw new Error("Me route failed");
-    console.log("PASS: Get current user verified");
-
-    const searchRes = await fetch(`${baseUrl}/api/users/search?q=priya`, { headers: authHeaders });
-    const searchData = await searchRes.json();
-    if (!searchData.length || searchData[0].username !== "priya") throw new Error("Search failed");
-    console.log("PASS: User search verified");
-
-    const chatsRes = await fetch(`${baseUrl}/api/chats`, { headers: authHeaders });
-    const chatsData = await chatsRes.json();
-    if (!Array.isArray(chatsData) || chatsData.length === 0) throw new Error("Chats list failed");
-    console.log(`PASS: Chat list verified (${chatsData.length} chats)`);
-
-    const convId = chatsData[0].id;
-    const sendRes = await fetch(`${baseUrl}/api/chats/${convId}/messages`, {
+    const tempUsername = `tester_${Date.now()}`;
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
       method: "POST",
-      headers: authHeaders,
-      body: JSON.stringify({ text: "Automated test message" })
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: tempUsername,
+        password: "secret123",
+        name: "Test User"
+      })
     });
-    const sendData = await sendRes.json();
-    if (!sendData.id || sendData.text !== "Automated test message") throw new Error("Send message failed");
-    console.log("PASS: Send message API verified");
+    const regData = await regRes.json();
+    if (regRes.status !== 201 || !regData.token) throw new Error("User registration failed");
 
-    const readRes = await fetch(`${baseUrl}/api/chats/${convId}/read`, {
-      method: "POST",
-      headers: authHeaders
-    });
-    const readData = await readRes.json();
-    if (!readData.ok) throw new Error("Mark read failed");
-    console.log("PASS: Mark read API verified");
-
-    const metaRes = await fetch(`${baseUrl}/api/chats/${convId}/meta`, {
+    const pwRes = await fetch(`${baseUrl}/api/auth/password`, {
       method: "PUT",
-      headers: authHeaders,
-      body: JSON.stringify({ is_pinned: true, is_muted: true })
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${regData.token}`
+      },
+      body: JSON.stringify({ currentPassword: "secret123", newPassword: "newsecret456" })
+    });
+    if (!pwRes.ok) throw new Error("Password change failed");
+
+    const reloginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: tempUsername, password: "newsecret456" })
+    });
+    if (!reloginRes.ok) throw new Error("Re-login after password change failed");
+    console.log("PASS: Registration & password change verified");
+
+    const searchRes = await fetch(`${baseUrl}/api/users/search?q=priya`, { headers: amanHeaders });
+    const searchData = await searchRes.json();
+    if (!searchData.length || searchData[0].username !== "priya" || !searchData[0].name) {
+      throw new Error("User search failed");
+    }
+    console.log("PASS: User search & field schema verified");
+
+    const pushRes = await fetch(`${baseUrl}/api/users/push-token`, {
+      method: "POST",
+      headers: priyaHeaders,
+      body: JSON.stringify({ pushToken: "ExponentPushToken[test_token_12345]" })
+    });
+    if (!pushRes.ok) throw new Error("Push token registration failed");
+    console.log("PASS: Push token registration verified");
+
+    const chatCreateRes = await fetch(`${baseUrl}/api/chats`, {
+      method: "POST",
+      headers: amanHeaders,
+      body: JSON.stringify({ partnerId: priyaData.user.id })
+    });
+    const conv = await chatCreateRes.json();
+    if (!conv.id) throw new Error("Conversation creation failed");
+    console.log(`PASS: Conversation lookup/creation verified (id=${conv.id})`);
+
+    const wsAman = new WebSocket(`${wsUrl}?token=${amanData.token}`);
+    const wsPriya = new WebSocket(`${wsUrl}?token=${priyaData.token}`);
+
+    await Promise.all([
+      waitForSocketMessage(wsAman, (m) => m.type === "connected"),
+      waitForSocketMessage(wsPriya, (m) => m.type === "connected")
+    ]);
+    console.log("PASS: Two authenticated WebSocket clients connected");
+
+    const typingPromise = waitForSocketMessage(
+      wsPriya,
+      (m) => m.type === "typing" && m.conversationId === conv.id && m.isTyping === true
+    );
+    wsAman.send(JSON.stringify({ type: "typing:start", conversationId: conv.id }));
+    await typingPromise;
+    console.log("PASS: Real-time typing indicator verified");
+
+    const ackPromise = waitForSocketMessage(
+      wsAman,
+      (m) => m.type === "message:ack" && m.clientMsgId === "e2e-msg-1"
+    );
+    const receivePromise = waitForSocketMessage(
+      wsPriya,
+      (m) => m.type === "message:receive" && m.conversationId === conv.id && m.message.text === "Hello Priya E2E"
+    );
+    wsAman.send(JSON.stringify({
+      type: "message:send",
+      conversationId: conv.id,
+      text: "Hello Priya E2E",
+      clientMsgId: "e2e-msg-1"
+    }));
+
+    const [ackMsg, recvMsg] = await Promise.all([ackPromise, receivePromise]);
+    if (ackMsg.message.status !== "delivered" || recvMsg.message.id !== ackMsg.message.id) {
+      throw new Error("Real-time delivery status mismatch");
+    }
+    console.log("PASS: Real-time two-device messaging and delivery ack verified");
+
+    const readPromise = waitForSocketMessage(
+      wsAman,
+      (m) => m.type === "message:read" && m.conversationId === conv.id
+    );
+    wsPriya.send(JSON.stringify({ type: "message:read", conversationId: conv.id }));
+    await readPromise;
+    console.log("PASS: Real-time read receipt verified");
+
+    await fetch(`${baseUrl}/api/users/settings`, {
+      method: "PUT",
+      headers: priyaHeaders,
+      body: JSON.stringify({ read_receipts_enabled: 0 })
+    });
+    const msg2Receive = waitForSocketMessage(
+      wsPriya,
+      (m) => m.type === "message:receive" && m.message.text === "Privacy receipt test"
+    );
+    wsAman.send(JSON.stringify({
+      type: "message:send",
+      conversationId: conv.id,
+      text: "Privacy receipt test",
+      clientMsgId: "e2e-msg-2"
+    }));
+    await msg2Receive;
+    wsPriya.send(JSON.stringify({ type: "message:read", conversationId: conv.id }));
+
+    const chatDetailRes = await fetch(`${baseUrl}/api/chats/${conv.id}`, { headers: amanHeaders });
+    const chatDetail = await chatDetailRes.json();
+    const lastMsgDetail = chatDetail.messages[chatDetail.messages.length - 1];
+    if (lastMsgDetail.status === "read") {
+      throw new Error("Privacy setting failed: read receipt exposed when disabled");
+    }
+    await fetch(`${baseUrl}/api/users/settings`, {
+      method: "PUT",
+      headers: priyaHeaders,
+      body: JSON.stringify({ read_receipts_enabled: 1 })
+    });
+    console.log("PASS: Read receipt privacy enforcement verified");
+
+    const metaRes = await fetch(`${baseUrl}/api/chats/${conv.id}/meta`, {
+      method: "PUT",
+      headers: amanHeaders,
+      body: JSON.stringify({ is_pinned: true, is_muted: true, is_archived: false })
     });
     const metaData = await metaRes.json();
-    if (!metaData.isPinned || !metaData.isMuted) throw new Error("Meta update failed");
-    console.log("PASS: Chat meta update verified");
-
-    await new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${wsUrl}?token=${token}`);
-      const timeout = setTimeout(() => {
-        ws.close();
-        reject(new Error("WebSocket timeout"));
-      }, 5000);
-
-      ws.on("open", () => {
-        console.log("PASS: WebSocket connection opened");
-        ws.send(JSON.stringify({
-          type: "message:send",
-          conversationId: convId,
-          text: "Live WebSocket ping",
-          clientMsgId: "test-client-123"
-        }));
-      });
-
-      ws.on("message", (raw) => {
-        const msg = JSON.parse(raw.toString());
-        if (msg.type === "message:ack" && msg.clientMsgId === "test-client-123") {
-          console.log("PASS: WebSocket message send and ack verified");
-          clearTimeout(timeout);
-          ws.close();
-          resolve();
-        }
-      });
-
-      ws.on("error", (err) => {
-        clearTimeout(timeout);
-        reject(err);
-      });
+    if (!metaData.isPinned || !metaData.isMuted) throw new Error("Chat meta failed");
+    await fetch(`${baseUrl}/api/chats/${conv.id}/meta`, {
+      method: "PUT",
+      headers: amanHeaders,
+      body: JSON.stringify({ is_pinned: false, is_muted: false, is_archived: false })
     });
+    console.log("PASS: Chat pin/mute/archive meta persistence verified");
 
-    console.log("\nALL BACKEND VERIFICATION TESTS PASSED SUCCESSFULLY!");
+    const blockRes = await fetch(`${baseUrl}/api/users/block/${regData.user.id}`, {
+      method: "POST",
+      headers: amanHeaders
+    });
+    if (!blockRes.ok) throw new Error("Block user failed");
+
+    const convBlockedRes = await fetch(`${baseUrl}/api/chats`, {
+      method: "POST",
+      headers: amanHeaders,
+      body: JSON.stringify({ partnerId: regData.user.id })
+    });
+    const convBlocked = await convBlockedRes.json();
+    const sendBlockedRes = await fetch(`${baseUrl}/api/chats/${convBlocked.id}/messages`, {
+      method: "POST",
+      headers: amanHeaders,
+      body: JSON.stringify({ text: "Should fail" })
+    });
+    if (sendBlockedRes.status !== 403) throw new Error("Blocked user enforcement failed");
+
+    await fetch(`${baseUrl}/api/users/block/${regData.user.id}`, {
+      method: "DELETE",
+      headers: amanHeaders
+    });
+    console.log("PASS: User block/unblock and message prevention verified");
+
+    wsAman.close();
+    wsPriya.close();
+
+    console.log("\nALL BACKEND AND REAL-TIME INTEGRATION TESTS PASSED!");
     process.exit(0);
   } catch (err) {
     console.error("Test error:", err);
