@@ -12,40 +12,75 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTheme } from "../theme";
+import { useAuth } from "../context/AuthContext";
+import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
+import { socketService } from "../services/socketService";
+import { notificationService } from "../services/notificationService";
 import { Avatar, IconButton, LoadingIndicator } from "../components/common";
 
-const SAMPLE_REPLIES = [
-  "That sounds fantastic! Let's get right on it.",
-  "Got it, thanks for letting me know!",
-  "Great update! I'm reviewing the details now.",
-  "Awesome work! Looking forward to our next milestone.",
-  "Sounds like a plan! Talk to you soon.",
-  "I was thinking the exact same thing! 👍",
-  "Perfect! Let's meet tomorrow to sync up.",
-];
-
 export default function IndividualChatScreen({ route, navigation }) {
-  const { chatId, name: initialName, avatar: initialAvatar } = route.params;
+  const {
+    chatId,
+    partnerId: routePartnerId,
+    name: initialName,
+    avatar: initialAvatar,
+    avatarColor: initialAvatarColor,
+    isOnline: routeOnline,
+    lastSeen: routeLastSeen,
+  } = route.params;
+
   const { colors, spacing, fontSize, fontWeight } = useTheme();
+  const { user } = useAuth();
 
   const [chat, setChat] = useState(null);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
+  const [partnerIsTyping, setPartnerIsTyping] = useState(false);
+  const [partnerOnline, setPartnerOnline] = useState(Boolean(routeOnline));
+  const [partnerLastSeen, setPartnerLastSeen] = useState(routeLastSeen || "Offline");
   const [loading, setLoading] = useState(true);
   const [selectedMessageId, setSelectedMessageId] = useState(null);
 
   const flatListRef = useRef(null);
+  const typingTimerRef = useRef(null);
+  const partnerTypingTimeoutRef = useRef(null);
+
+  const partnerId = chat?.partnerId || routePartnerId;
 
   const loadChatData = useCallback(async () => {
     try {
-      const chats = await storageService.getChats();
-      const currentChat = chats.find((c) => Number(c.id) === Number(chatId));
-      if (currentChat) {
-        setChat(currentChat);
-        setMessages(currentChat.messages || []);
-        await storageService.markAsRead(chatId);
+      notificationService.setActiveConversation(chatId);
+      socketService.setActiveChat(chatId);
+      socketService.sendMarkAsRead(chatId);
+
+      let loaded = false;
+
+      try {
+        const remoteChat = await apiService.getChat(chatId);
+        if (remoteChat) {
+          setChat(remoteChat);
+          setMessages(remoteChat.messages || []);
+          if (remoteChat.isOnline !== undefined) {
+            setPartnerOnline(Boolean(remoteChat.isOnline));
+          }
+          if (remoteChat.lastSeen) {
+            setPartnerLastSeen(remoteChat.lastSeen);
+          }
+          await apiService.markAsRead(chatId);
+          loaded = true;
+        }
+      } catch (netErr) {
+      }
+
+      if (!loaded) {
+        const localChats = await storageService.getChats();
+        const found = localChats.find((c) => Number(c.id) === Number(chatId));
+        if (found) {
+          setChat(found);
+          setMessages(found.messages || []);
+          await storageService.markAsRead(chatId);
+        }
       }
     } catch (e) {
     } finally {
@@ -55,7 +90,98 @@ export default function IndividualChatScreen({ route, navigation }) {
 
   useEffect(() => {
     loadChatData();
-  }, [loadChatData]);
+
+    return () => {
+      notificationService.clearActiveConversation();
+      socketService.clearActiveChat(chatId);
+    };
+  }, [loadChatData, chatId]);
+
+  useEffect(() => {
+    const handleReceive = (data) => {
+      if (Number(data.conversationId) === Number(chatId)) {
+        const newMsg = data.message;
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === newMsg.id)) {
+            return prev;
+          }
+          return [...prev, newMsg];
+        });
+        socketService.sendMarkAsRead(chatId);
+        apiService.markAsRead(chatId).catch(() => {});
+        scrollToBottom();
+      }
+    };
+
+    const handleAck = (data) => {
+      const { clientMsgId, message } = data;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.clientMsgId === clientMsgId || m.id === clientMsgId) {
+            return { ...m, ...message, status: message.status || "delivered" };
+          }
+          return m;
+        })
+      );
+    };
+
+    const handleTypingEvent = (data) => {
+      if (Number(data.conversationId) === Number(chatId)) {
+        setPartnerIsTyping(Boolean(data.isTyping));
+
+        if (data.isTyping) {
+          if (partnerTypingTimeoutRef.current) {
+            clearTimeout(partnerTypingTimeoutRef.current);
+          }
+          partnerTypingTimeoutRef.current = setTimeout(() => {
+            setPartnerIsTyping(false);
+          }, 3500);
+        }
+      }
+    };
+
+    const handlePresenceEvent = (data) => {
+      if (partnerId && Number(data.userId) === Number(partnerId)) {
+        setPartnerOnline(Boolean(data.isOnline));
+        if (data.isOnline) {
+          setPartnerLastSeen("Online");
+        } else if (data.lastSeen) {
+          setPartnerLastSeen(data.lastSeen);
+        }
+      }
+    };
+
+    const handleReadEvent = (data) => {
+      if (Number(data.conversationId) === Number(chatId)) {
+        setMessages((prev) =>
+          prev.map((m) => {
+            const isMe = m.sender === "me" || (user && m.sender_id === user.id);
+            if (isMe) {
+              return { ...m, status: "read" };
+            }
+            return m;
+          })
+        );
+      }
+    };
+
+    const unsubReceive = socketService.on("message:receive", handleReceive);
+    const unsubAck = socketService.on("message:ack", handleAck);
+    const unsubTyping = socketService.on("typing", handleTypingEvent);
+    const unsubPresence = socketService.on("presence", handlePresenceEvent);
+    const unsubRead = socketService.on("message:read", handleReadEvent);
+
+    return () => {
+      unsubReceive();
+      unsubAck();
+      unsubTyping();
+      unsubPresence();
+      unsubRead();
+      if (partnerTypingTimeoutRef.current) {
+        clearTimeout(partnerTypingTimeoutRef.current);
+      }
+    };
+  }, [chatId, partnerId, user]);
 
   const scrollToBottom = () => {
     setTimeout(() => {
@@ -63,62 +189,68 @@ export default function IndividualChatScreen({ route, navigation }) {
     }, 100);
   };
 
+  const handleInputChange = (text) => {
+    setInputText(text);
+
+    socketService.sendTypingStart(chatId);
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+    }
+
+    typingTimerRef.current = setTimeout(() => {
+      socketService.sendTypingStop(chatId);
+    }, 1500);
+  };
+
   const handleSend = async () => {
     const trimmed = inputText.trim();
     if (!trimmed) return;
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      socketService.sendTypingStop(chatId);
+    }
 
     const currentTime = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
     });
 
-    const userMessage = {
-      id: Date.now(),
+    const clientMsgId = `client-${Date.now()}`;
+
+    const optimisticMessage = {
+      id: clientMsgId,
+      clientMsgId,
+      conversation_id: chatId,
       sender: "me",
+      sender_id: user?.id,
       text: trimmed,
       time: currentTime,
+      status: "sent",
+      created_at: Date.now(),
     };
 
-    const nextMessages = [...messages, userMessage];
-    setMessages(nextMessages);
+    setMessages((prev) => [...prev, optimisticMessage]);
     setInputText("");
     scrollToBottom();
 
-    await storageService.addMessage(chatId, userMessage);
+    const sentOverSocket = socketService.sendMessage(chatId, trimmed, clientMsgId);
 
-    setTimeout(() => {
-      setIsTyping(true);
-    }, 800);
-
-    setTimeout(async () => {
-      const randomReply =
-        SAMPLE_REPLIES[Math.floor(Math.random() * SAMPLE_REPLIES.length)];
-      const responseTime = new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-
-      const replyMessage = {
-        id: Date.now() + 1,
-        sender: initialName || "them",
-        text: randomReply,
-        time: responseTime,
-      };
-
-      setMessages((prev) => [...prev, replyMessage]);
-      setIsTyping(false);
-      scrollToBottom();
-
-      await storageService.addMessage(chatId, replyMessage);
-    }, 2200);
+    if (!sentOverSocket) {
+      try {
+        const res = await apiService.sendMessage(chatId, trimmed);
+        setMessages((prev) =>
+          prev.map((m) => (m.clientMsgId === clientMsgId ? { ...m, ...res } : m))
+        );
+      } catch (err) {
+        await storageService.addMessage(chatId, optimisticMessage);
+      }
+    }
   };
 
   const handleMessagePress = (msg) => {
-    if (selectedMessageId === msg.id) {
-      setSelectedMessageId(null);
-    } else {
-      setSelectedMessageId(msg.id);
-    }
+    setSelectedMessageId(selectedMessageId === msg.id ? null : msg.id);
   };
 
   const handleAddReaction = (emoji) => {
@@ -134,7 +266,17 @@ export default function IndividualChatScreen({ route, navigation }) {
   };
 
   const displayName = chat?.name || initialName || "Chat";
-  const displayAvatar = chat?.avatar || initialAvatar || displayName.slice(0, 2);
+  const displayAvatarColor = chat?.avatarColor || initialAvatarColor;
+
+  const renderStatusTicks = (status) => {
+    if (status === "read") {
+      return <Text style={[styles.readTicks, { color: "#38bdf8" }]}>✓✓</Text>;
+    }
+    if (status === "delivered") {
+      return <Text style={[styles.readTicks, { color: "rgba(255,255,255,0.7)" }]}>✓✓</Text>;
+    }
+    return <Text style={[styles.readTicks, { color: "rgba(255,255,255,0.6)" }]}>✓</Text>;
+  };
 
   if (loading) {
     return (
@@ -170,11 +312,16 @@ export default function IndividualChatScreen({ route, navigation }) {
           onPress={() => {
             Alert.alert(
               displayName,
-              `Contact details for ${displayName}\nStatus: Available`
+              `Contact: ${displayName}\nStatus: ${partnerOnline ? "Online" : partnerLastSeen}`
             );
           }}
         >
-          <Avatar text={displayName} size={38} isOnline={true} />
+          <Avatar
+            text={displayName}
+            size={40}
+            isOnline={partnerOnline}
+            backgroundColor={displayAvatarColor}
+          />
           <View style={styles.headerInfo}>
             <Text
               style={[
@@ -189,13 +336,17 @@ export default function IndividualChatScreen({ route, navigation }) {
               style={[
                 styles.headerStatus,
                 {
-                  color: isTyping ? colors.primary : colors.online,
+                  color: partnerIsTyping
+                    ? colors.primary
+                    : partnerOnline
+                    ? colors.online
+                    : colors.textSecondary,
                   fontSize: fontSize.caption,
-                  fontWeight: isTyping ? "700" : "500",
+                  fontWeight: partnerIsTyping ? "700" : "500",
                 },
               ]}
             >
-              {isTyping ? "typing..." : "online"}
+              {partnerIsTyping ? "typing..." : partnerOnline ? "online" : partnerLastSeen}
             </Text>
           </View>
         </Pressable>
@@ -236,12 +387,15 @@ export default function IndividualChatScreen({ route, navigation }) {
         <FlatList
           ref={flatListRef}
           data={messages}
-          keyExtractor={(item) => String(item.id)}
+          keyExtractor={(item, index) => String(item.id || index)}
           contentContainerStyle={[styles.messagesList, { padding: spacing.md }]}
           onContentSizeChange={scrollToBottom}
           renderItem={({ item }) => {
-            const isMe = item.sender === "me";
+            const isMe =
+              item.sender === "me" ||
+              (user && (item.sender_id === user.id || item.sender === user.username));
             const isSelected = selectedMessageId === item.id;
+
             return (
               <Pressable
                 onPress={() => handleMessagePress(item)}
@@ -268,7 +422,7 @@ export default function IndividualChatScreen({ route, navigation }) {
                         { color: colors.primary, fontSize: fontSize.caption },
                       ]}
                     >
-                      {item.sender}
+                      {item.sender_name || displayName}
                     </Text>
                   )}
                   <Text
@@ -294,13 +448,10 @@ export default function IndividualChatScreen({ route, navigation }) {
                     >
                       {item.time}
                     </Text>
-                    {isMe && (
-                      <Text style={[styles.readTicks, { color: "rgba(255,255,255,0.9)" }]}>
-                        ✓✓
-                      </Text>
-                    )}
+                    {isMe && renderStatusTicks(item.status)}
                   </View>
                 </View>
+
                 {item.reaction ? (
                   <View
                     style={[
@@ -316,7 +467,7 @@ export default function IndividualChatScreen({ route, navigation }) {
           }}
           ListEmptyComponent={
             <View style={styles.emptyChat}>
-              <Avatar text={displayName} size={64} />
+              <Avatar text={displayName} size={68} backgroundColor={displayAvatarColor} />
               <Text
                 style={[
                   styles.emptyGreeting,
@@ -331,18 +482,18 @@ export default function IndividualChatScreen({ route, navigation }) {
                   { color: colors.textSecondary, fontSize: fontSize.body },
                 ]}
               >
-                Send a message to kickstart your conversation.
+                Send a message to start this real-time conversation.
               </Text>
             </View>
           }
         />
 
-        {isTyping && (
+        {partnerIsTyping && (
           <View style={[styles.typingBar, { backgroundColor: colors.background }]}>
             <Text
               style={[
                 styles.typingText,
-                { color: colors.textSecondary, fontSize: fontSize.small },
+                { color: colors.primary, fontSize: fontSize.small },
               ]}
             >
               {displayName} is typing...
@@ -377,7 +528,7 @@ export default function IndividualChatScreen({ route, navigation }) {
             placeholder="Type a message..."
             placeholderTextColor={colors.inputPlaceholder}
             value={inputText}
-            onChangeText={setInputText}
+            onChangeText={handleInputChange}
             multiline
             maxLength={1000}
           />
@@ -480,7 +631,8 @@ const styles = StyleSheet.create({
     alignSelf: "flex-end",
   },
   readTicks: {
-    fontSize: 10,
+    fontSize: 11,
+    fontWeight: "bold",
     marginLeft: 4,
   },
   reactionBadge: {
@@ -514,6 +666,7 @@ const styles = StyleSheet.create({
   },
   typingText: {
     fontStyle: "italic",
+    fontWeight: "600",
   },
   inputContainer: {
     flexDirection: "row",
@@ -541,7 +694,6 @@ const styles = StyleSheet.create({
     color: "#ffffff",
     fontSize: 16,
     fontWeight: "bold",
-    transform: [{ rotate: "0deg" }],
   },
   emptyChat: {
     flex: 1,
