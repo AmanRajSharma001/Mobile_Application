@@ -1,6 +1,7 @@
 import express from "express";
 import { db } from "../db.js";
 import { authenticateToken } from "../middleware/auth.js";
+import { getUserSettings, applyVisibilityMask } from "../utils/privacy.js";
 
 const router = express.Router();
 
@@ -58,6 +59,8 @@ router.get("/", (req, res) => {
 
     const lastMsg = getLastMsgStmt.get(c.id) || null;
     const unread = getUnreadStmt.get(c.id, currentUserId)?.count || 0;
+    const partnerSettings = getUserSettings(partnerId);
+    const visibility = applyVisibilityMask(partner, partnerSettings);
 
     return {
       id: c.id,
@@ -65,8 +68,8 @@ router.get("/", (req, res) => {
       name: partner.name,
       avatar: partner.avatar,
       avatarColor: partner.avatar_color,
-      isOnline: Boolean(partner.online),
-      lastSeen: partner.last_seen,
+      isOnline: visibility.isOnline,
+      lastSeen: visibility.lastSeen,
       lastMessage: lastMsg ? lastMsg.text : "No messages yet",
       lastTime: lastMsg ? lastMsg.time : "",
       lastSenderId: lastMsg ? lastMsg.sender_id : null,
@@ -153,14 +156,17 @@ router.post("/", (req, res) => {
     ORDER BY id ASC
   `).all(conv.id);
 
+  const partnerSettings = getUserSettings(partner.id);
+  const visibility = applyVisibilityMask(partner, partnerSettings);
+
   res.status(200).json({
     id: conv.id,
     partnerId: partner.id,
     name: partner.name,
     avatar: partner.avatar,
     avatarColor: partner.avatar_color,
-    isOnline: Boolean(partner.online),
-    lastSeen: partner.last_seen,
+    isOnline: visibility.isOnline,
+    lastSeen: visibility.lastSeen,
     unreadCount: 0,
     messages
   });
@@ -190,12 +196,21 @@ router.get("/:id", (req, res) => {
     FROM users WHERE id = ?
   `).get(partnerId);
 
-  const messages = db.prepare(`
+  const rawMessages = db.prepare(`
     SELECT id, conversation_id, sender_id, recipient_id, text, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id ASC
   `).all(convId);
+
+  const partnerSettings = getUserSettings(partnerId);
+  const visibility = applyVisibilityMask(partner, partnerSettings);
+  const messages = rawMessages.map((msg) => {
+    if (!partnerSettings.read_receipts_enabled && msg.sender_id === currentUserId && msg.status === "read") {
+      return { ...msg, status: "delivered" };
+    }
+    return msg;
+  });
 
   res.json({
     id: conv.id,
@@ -206,8 +221,8 @@ router.get("/:id", (req, res) => {
     name: partner.name,
     avatar: partner.avatar,
     avatarColor: partner.avatar_color,
-    isOnline: Boolean(partner.online),
-    lastSeen: partner.last_seen,
+    isOnline: visibility.isOnline,
+    lastSeen: visibility.lastSeen,
     isPinned: Boolean(conv.is_pinned),
     isMuted: Boolean(conv.is_muted),
     isArchived: Boolean(conv.is_archived),

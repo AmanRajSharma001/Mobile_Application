@@ -1,10 +1,23 @@
 import express from "express";
 import { db } from "../db.js";
 import { authenticateToken } from "../middleware/auth.js";
+import { getUserSettings, applyVisibilityMask } from "../utils/privacy.js";
 
 const router = express.Router();
 
 router.use(authenticateToken);
+
+function maskUsers(users) {
+  return users.map((u) => {
+    const settings = getUserSettings(u.id);
+    const masked = applyVisibilityMask(u, settings);
+    return {
+      ...u,
+      online: masked.isOnline ? 1 : 0,
+      last_seen: masked.lastSeen
+    };
+  });
+}
 
 router.get("/search", (req, res) => {
   const query = String(req.query.q || "").trim().toLowerCase();
@@ -17,7 +30,7 @@ router.get("/search", (req, res) => {
       ORDER BY name ASC
       LIMIT 20
     `).all(req.user.id, req.user.id);
-    return res.json(recent);
+    return res.json(maskUsers(recent));
   }
 
   const likePattern = `%${query}%`;
@@ -31,7 +44,7 @@ router.get("/search", (req, res) => {
     LIMIT 20
   `).all(req.user.id, likePattern, likePattern, likePattern, req.user.id);
 
-  res.json(users);
+  res.json(maskUsers(users));
 });
 
 router.get("/profile", (req, res) => {

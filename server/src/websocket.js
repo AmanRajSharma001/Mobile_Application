@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { db } from "./db.js";
 import { JWT_SECRET } from "./middleware/auth.js";
 import { sendPushNotification } from "./services/notificationService.js";
+import { getUserSettings, applyVisibilityMask } from "./utils/privacy.js";
 
 function formatTime(date = new Date()) {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -29,11 +30,13 @@ export function createWebSocketServer(httpServer) {
   }
 
   function broadcastPresence(userId, isOnline, lastSeen) {
+    const settings = getUserSettings(userId);
+    const masked = applyVisibilityMask({ online: isOnline ? 1 : 0, last_seen: lastSeen }, settings);
     const payload = JSON.stringify({
       type: "presence",
       userId,
-      isOnline,
-      lastSeen
+      isOnline: masked.isOnline,
+      lastSeen: masked.lastSeen
     });
     for (const client of wss.clients) {
       if (client.readyState === client.OPEN) {
@@ -145,18 +148,21 @@ export function createWebSocketServer(httpServer) {
           WHERE conversation_id = ? AND recipient_id = ? AND status != 'read'
         `).run(convId, userId);
 
-        const conv = db.prepare(`
-          SELECT participant1_id, participant2_id FROM conversations
-          WHERE id = ? AND (participant1_id = ? OR participant2_id = ?)
-        `).get(convId, userId, userId);
+        const readerSettings = getUserSettings(userId);
+        if (readerSettings.read_receipts_enabled) {
+          const conv = db.prepare(`
+            SELECT participant1_id, participant2_id FROM conversations
+            WHERE id = ? AND (participant1_id = ? OR participant2_id = ?)
+          `).get(convId, userId, userId);
 
-        if (conv) {
-          const partnerId = conv.participant1_id === userId ? conv.participant2_id : conv.participant1_id;
-          sendToUser(partnerId, {
-            type: "message:read",
-            conversationId: convId,
-            readerId: userId
-          });
+          if (conv) {
+            const partnerId = conv.participant1_id === userId ? conv.participant2_id : conv.participant1_id;
+            sendToUser(partnerId, {
+              type: "message:read",
+              conversationId: convId,
+              readerId: userId
+            });
+          }
         }
         return;
       }
