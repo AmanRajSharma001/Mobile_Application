@@ -7,11 +7,14 @@ import {
   Pressable,
   Modal,
   Alert,
+  Linking,
+  FlatList,
 } from "react-native";
 import { useTheme } from "../theme";
 import { useAuth } from "../context/AuthContext";
 import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
+import { notificationService } from "../services/notificationService";
 import { getApiBaseUrl, setCustomServerUrl } from "../config/api";
 import {
   ScreenContainer,
@@ -51,6 +54,18 @@ export default function SettingsScreen({ navigation }) {
   const [editAbout, setEditAbout] = useState("");
   const [formErrors, setFormErrors] = useState({});
 
+  const [osPermStatus, setOsPermStatus] = useState("unknown");
+  const [passwordModalVisible, setPasswordModalVisible] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordSaving, setPasswordSaving] = useState(false);
+
+  const [mutedModalVisible, setMutedModalVisible] = useState(false);
+  const [mutedChats, setMutedChats] = useState([]);
+  const [mutedLoading, setMutedLoading] = useState(false);
+
   const initSettings = useCallback(async () => {
     if (user) {
       setProfile(user);
@@ -59,16 +74,25 @@ export default function SettingsScreen({ navigation }) {
       setEditAbout(user.about || "");
     }
 
+    const perm = await notificationService.getPermissionStatusAsync();
+    setOsPermStatus(perm.status);
+
     try {
       const remoteSettings = await apiService.getSettings();
       if (remoteSettings) {
-        setNotificationsEnabled(Boolean(remoteSettings.notifications_enabled));
-        setSoundEnabled(Boolean(remoteSettings.sound_enabled));
+        const notifOn = Boolean(remoteSettings.notifications_enabled);
+        const soundOn = Boolean(remoteSettings.sound_enabled);
+        setNotificationsEnabled(notifOn);
+        setSoundEnabled(soundOn);
         setVibrationEnabled(Boolean(remoteSettings.vibration_enabled));
         setPreviewEnabled(Boolean(remoteSettings.preview_enabled));
         setLastSeenVisibility(remoteSettings.last_seen_visibility || "everyone");
         setOnlineStatusEnabled(Boolean(remoteSettings.online_visibility));
         setReadReceiptsEnabled(Boolean(remoteSettings.read_receipts_enabled));
+        notificationService.setLocalPreferences({
+          notifications_enabled: notifOn,
+          sound_enabled: soundOn,
+        });
       }
     } catch (e) {
       if (userSettings) {
@@ -89,6 +113,7 @@ export default function SettingsScreen({ navigation }) {
 
   const handleToggleNotifications = async (val) => {
     setNotificationsEnabled(val);
+    notificationService.setLocalPreferences({ notifications_enabled: val });
     try {
       await updateSettings({ notifications_enabled: val ? 1 : 0 });
     } catch (e) {
@@ -97,6 +122,7 @@ export default function SettingsScreen({ navigation }) {
 
   const handleToggleSound = async (val) => {
     setSoundEnabled(val);
+    notificationService.setLocalPreferences({ sound_enabled: val });
     try {
       await updateSettings({ sound_enabled: val ? 1 : 0 });
     } catch (e) {
@@ -185,6 +211,66 @@ export default function SettingsScreen({ navigation }) {
       setServerStatus("connected");
     } catch (e) {
       setServerStatus("error");
+    }
+  };
+
+  const handleChangePassword = async () => {
+    setPasswordError("");
+    if (!currentPassword || !newPassword) {
+      setPasswordError("Please enter both your current and new password.");
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPasswordError("New password must be at least 6 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError("New passwords do not match.");
+      return;
+    }
+
+    try {
+      setPasswordSaving(true);
+      await apiService.changePassword(currentPassword, newPassword);
+      setPasswordModalVisible(false);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      Alert.alert("Password Updated", "Your password has been changed successfully.");
+    } catch (err) {
+      setPasswordError(err.message || "Failed to update password.");
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
+
+  const handleOpenMutedChats = async () => {
+    setMutedModalVisible(true);
+    setMutedLoading(true);
+    try {
+      const allChats = await apiService.getChats();
+      setMutedChats(allChats.filter((c) => c.isMuted));
+    } catch (e) {
+      setMutedChats([]);
+    } finally {
+      setMutedLoading(false);
+    }
+  };
+
+  const handleUnmuteChat = async (chat) => {
+    setMutedChats((prev) => prev.filter((c) => c.id !== chat.id));
+    try {
+      await apiService.updateChatMeta(chat.id, { is_muted: false });
+    } catch (e) {
+    }
+  };
+
+  const handleToggleDarkMode = async () => {
+    const nextDark = !isDarkMode;
+    await toggleTheme();
+    try {
+      await updateSettings({ dark_mode: nextDark ? 1 : 0 });
+    } catch (e) {
     }
   };
 
@@ -317,6 +403,24 @@ export default function SettingsScreen({ navigation }) {
 
         <Divider marginVertical={10} />
 
+        <Pressable
+          style={styles.settingRow}
+          onPress={() => {
+            setPasswordError("");
+            setPasswordModalVisible(true);
+          }}
+        >
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Change Password</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Update your account login password
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>Update ➔</Text>
+        </Pressable>
+
+        <Divider marginVertical={10} />
+
         <Pressable style={styles.settingRow} onPress={handleLogout}>
           <View style={styles.settingTextGroup}>
             <Text style={[styles.dangerLabel, { color: colors.danger }]}>Sign Out</Text>
@@ -402,10 +506,32 @@ export default function SettingsScreen({ navigation }) {
       </Card>
 
       <Card style={styles.noticeCard}>
-        <Text style={[styles.noticeTitle, { color: colors.primary }]}>ℹ️ Device Notification Permissions</Text>
+        <View style={styles.noticeHeader}>
+          <Text style={[styles.noticeTitle, { color: colors.primary }]}>
+            ℹ️ Device Notification Permissions
+          </Text>
+          <Text
+            style={[
+              styles.permBadge,
+              {
+                color: osPermStatus === "granted" ? colors.success : colors.warning,
+              },
+            ]}
+          >
+            {osPermStatus === "granted" ? "Allowed" : osPermStatus === "denied" ? "Blocked in OS" : "Pending"}
+          </Text>
+        </View>
         <Text style={[styles.noticeText, { color: colors.textSecondary }]}>
-          OS-level permissions control whether notifications appear on your lock screen and banner. If alerts are blocked by the OS, open your phone's System Settings → Apps → ChatApp → Notifications to allow alerts.
+          OS-level permissions control whether notifications appear on your lock screen and banner. If alerts are blocked at the system level, enable them in your device's System Settings.
         </Text>
+        <Pressable
+          onPress={() => Linking.openSettings()}
+          style={[styles.osSettingsBtn, { borderColor: colors.primary }]}
+        >
+          <Text style={[styles.osSettingsBtnText, { color: colors.primary }]}>
+            Open Device Settings
+          </Text>
+        </Pressable>
       </Card>
 
       <View style={styles.sectionHeader}>
@@ -513,6 +639,21 @@ export default function SettingsScreen({ navigation }) {
           </View>
           <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
         </Pressable>
+
+        <Divider marginVertical={10} />
+
+        <Pressable
+          style={styles.settingRow}
+          onPress={handleOpenMutedChats}
+        >
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Muted Conversations</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Manage conversations with silenced alerts
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
+        </Pressable>
       </Card>
 
       <View style={styles.sectionHeader}>
@@ -530,7 +671,7 @@ export default function SettingsScreen({ navigation }) {
           </View>
           <Switch
             value={isDarkMode}
-            onValueChange={toggleTheme}
+            onValueChange={handleToggleDarkMode}
             trackColor={{ false: colors.border, true: colors.primary }}
             thumbColor="#ffffff"
           />
@@ -675,6 +816,116 @@ export default function SettingsScreen({ navigation }) {
           </View>
         </View>
       </Modal>
+
+      <Modal
+        visible={passwordModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setPasswordModalVisible(false)}
+      >
+        <View style={[styles.modalOverlay, { backgroundColor: colors.modalOverlay }]}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text, fontSize: fontSize.title }]}>
+                Change Password
+              </Text>
+              <IconButton icon="✕" size={32} onPress={() => setPasswordModalVisible(false)} />
+            </View>
+
+            {passwordError ? (
+              <Text style={[styles.errorText, { color: colors.danger }]}>{passwordError}</Text>
+            ) : null}
+
+            <Input
+              label="Current Password"
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              secureTextEntry
+            />
+
+            <Input
+              label="New Password"
+              placeholder="Minimum 6 characters"
+              value={newPassword}
+              onChangeText={setNewPassword}
+              secureTextEntry
+            />
+
+            <Input
+              label="Confirm New Password"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry
+            />
+
+            <View style={styles.modalFooter}>
+              <Button
+                title="Cancel"
+                variant="outline"
+                onPress={() => setPasswordModalVisible(false)}
+                style={styles.footerBtn}
+              />
+              <Button
+                title="Update"
+                variant="primary"
+                loading={passwordSaving}
+                onPress={handleChangePassword}
+                style={styles.footerBtn}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={mutedModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setMutedModalVisible(false)}
+      >
+        <View style={[styles.modalOverlay, { backgroundColor: colors.modalOverlay }]}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, maxHeight: "75%" }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text, fontSize: fontSize.title }]}>
+                Muted Conversations
+              </Text>
+              <IconButton icon="✕" size={32} onPress={() => setMutedModalVisible(false)} />
+            </View>
+
+            {mutedLoading ? (
+              <LoadingIndicator message="Loading muted chats..." />
+            ) : (
+              <FlatList
+                data={mutedChats}
+                keyExtractor={(item) => String(item.id)}
+                style={styles.mutedList}
+                renderItem={({ item }) => (
+                  <View style={[styles.mutedRow, { borderBottomColor: colors.border }]}>
+                    <Avatar text={item.name} size={40} backgroundColor={item.avatarColor} />
+                    <View style={styles.mutedInfo}>
+                      <Text style={[styles.mutedName, { color: colors.text }]}>{item.name}</Text>
+                      <Text style={[styles.settingSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                        {item.lastMessage || "Muted"}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => handleUnmuteChat(item)}
+                      style={[styles.unmuteBtn, { borderColor: colors.primary }]}
+                    >
+                      <Text style={[styles.unmuteText, { color: colors.primary }]}>Unmute</Text>
+                    </Pressable>
+                  </View>
+                )}
+                ListEmptyComponent={
+                  <Text style={[styles.mutedEmpty, { color: colors.textSecondary }]}>
+                    No muted conversations. Swipe right on any chat in the Chats tab to mute notifications for that conversation.
+                  </Text>
+                }
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
     </ScreenContainer>
   );
 }
@@ -774,11 +1025,71 @@ const styles = StyleSheet.create({
   noticeTitle: {
     fontWeight: "700",
     fontSize: 13,
-    marginBottom: 4,
+  },
+  noticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 6,
+  },
+  permBadge: {
+    fontSize: 12,
+    fontWeight: "700",
   },
   noticeText: {
     fontSize: 12,
     lineHeight: 18,
+  },
+  osSettingsBtn: {
+    marginTop: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignSelf: "flex-start",
+  },
+  osSettingsBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  errorText: {
+    fontSize: 13,
+    fontWeight: "600",
+    marginBottom: 10,
+  },
+  mutedList: {
+    maxHeight: 320,
+  },
+  mutedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  mutedInfo: {
+    flex: 1,
+    marginLeft: 10,
+    marginRight: 8,
+  },
+  mutedName: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  unmuteBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  unmuteText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  mutedEmpty: {
+    textAlign: "center",
+    fontSize: 13,
+    lineHeight: 19,
+    paddingVertical: 20,
   },
   privacyColumn: {
     gap: 10,

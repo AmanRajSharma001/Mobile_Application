@@ -5,11 +5,23 @@ import Constants from "expo-constants";
 import { apiService } from "./apiService";
 
 let currentActiveConversationId = null;
+let localPrefs = {
+  notifications_enabled: true,
+  sound_enabled: true,
+};
 
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => {
     const data = notification.request.content.data || {};
     const notifChatId = data.conversationId;
+
+    if (!localPrefs.notifications_enabled) {
+      return {
+        shouldShowAlert: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      };
+    }
 
     if (currentActiveConversationId && Number(notifChatId) === Number(currentActiveConversationId)) {
       return {
@@ -21,13 +33,31 @@ Notifications.setNotificationHandler({
 
     return {
       shouldShowAlert: true,
-      shouldPlaySound: true,
+      shouldPlaySound: Boolean(localPrefs.sound_enabled),
       shouldSetBadge: true,
     };
   },
 });
 
 export const notificationService = {
+  setLocalPreferences(prefs) {
+    localPrefs = {
+      ...localPrefs,
+      ...prefs,
+    };
+  },
+
+  async getPermissionStatusAsync() {
+    try {
+      const res = await Notifications.getPermissionsAsync();
+      return {
+        status: res.status,
+        canAskAgain: res.canAskAgain,
+      };
+    } catch (e) {
+      return { status: "undetermined", canAskAgain: true };
+    }
+  },
   setActiveConversation(conversationId) {
     currentActiveConversationId = conversationId;
   },
