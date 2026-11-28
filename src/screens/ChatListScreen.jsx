@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   StyleSheet,
   View,
@@ -6,10 +6,15 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
+  Alert,
 } from "react-native";
 import { useTheme } from "../theme";
+import { useAuth } from "../context/AuthContext";
+import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
-import { ChatItem } from "../components/chat/ChatItem";
+import { socketService } from "../services/socketService";
+import { notificationService } from "../services/notificationService";
+import { SwipeableChatItem } from "../components/chat/SwipeableChatItem";
 import {
   ScreenContainer,
   SearchBar,
@@ -21,6 +26,7 @@ import {
 
 export default function ChatListScreen({ navigation }) {
   const { colors, spacing, fontSize, fontWeight, isDarkMode, toggleTheme } = useTheme();
+  const { user, token, isAuthenticated } = useAuth();
 
   const [chats, setChats] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -28,19 +34,31 @@ export default function ChatListScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [typingMap, setTypingMap] = useState({});
+
+  const typingTimeoutRef = useRef({});
 
   const loadChats = useCallback(async () => {
     try {
       setError(null);
-      const data = await storageService.getChats();
-      setChats(data);
+      if (isAuthenticated) {
+        try {
+          const remoteData = await apiService.getChats();
+          setChats(remoteData);
+          await storageService.saveChats(remoteData);
+          return;
+        } catch (netErr) {
+        }
+      }
+      const localData = await storageService.getChats();
+      setChats(localData);
     } catch (err) {
       setError("Failed to load conversations. Please try again.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     loadChats();
@@ -50,12 +68,158 @@ export default function ChatListScreen({ navigation }) {
     return unsubscribe;
   }, [navigation, loadChats]);
 
+  useEffect(() => {
+    if (isAuthenticated && user && token) {
+      socketService.connect(token, user.id);
+      notificationService.registerForPushNotificationsAsync();
+    }
+  }, [isAuthenticated, user, token]);
+
+  useEffect(() => {
+    const handleReceiveMessage = (data) => {
+      const { conversationId, message } = data;
+      setChats((prevChats) => {
+        const existingIndex = prevChats.findIndex((c) => Number(c.id) === Number(conversationId));
+        if (existingIndex >= 0) {
+          const updatedChat = {
+            ...prevChats[existingIndex],
+            lastMessage: message.text,
+            lastTime: message.time,
+            unreadCount: (Number(prevChats[existingIndex].unreadCount) || 0) + 1,
+            updatedAt: message.created_at || Date.now(),
+          };
+          const next = [...prevChats];
+          next.splice(existingIndex, 1);
+          return [updatedChat, ...next];
+        }
+        loadChats();
+        return prevChats;
+      });
+    };
+
+    const handleTyping = (data) => {
+      const { conversationId, isTyping } = data;
+      setTypingMap((prev) => ({
+        ...prev,
+        [conversationId]: isTyping,
+      }));
+
+      if (isTyping) {
+        if (typingTimeoutRef.current[conversationId]) {
+          clearTimeout(typingTimeoutRef.current[conversationId]);
+        }
+        typingTimeoutRef.current[conversationId] = setTimeout(() => {
+          setTypingMap((prev) => ({
+            ...prev,
+            [conversationId]: false,
+          }));
+        }, 3000);
+      }
+    };
+
+    const handlePresence = (data) => {
+      const { userId, isOnline, lastSeen } = data;
+      setChats((prev) =>
+        prev.map((c) => {
+          if (Number(c.partnerId) === Number(userId)) {
+            return {
+              ...c,
+              isOnline,
+              lastSeen: isOnline ? "Online" : lastSeen || c.lastSeen,
+            };
+          }
+          return c;
+        })
+      );
+    };
+
+    const handleRead = (data) => {
+      const { conversationId } = data;
+      setChats((prev) =>
+        prev.map((c) => {
+          if (Number(c.id) === Number(conversationId)) {
+            return { ...c, unreadCount: 0 };
+          }
+          return c;
+        })
+      );
+    };
+
+    const unsubMsg = socketService.on("message:receive", handleReceiveMessage);
+    const unsubTyping = socketService.on("typing", handleTyping);
+    const unsubPresence = socketService.on("presence", handlePresence);
+    const unsubRead = socketService.on("message:read", handleRead);
+
+    return () => {
+      unsubMsg();
+      unsubTyping();
+      unsubPresence();
+      unsubRead();
+    };
+  }, [loadChats]);
+
   const onRefresh = () => {
     setRefreshing(true);
     loadChats();
   };
 
-  const filteredChats = chats.filter((chat) => {
+  const handleTogglePin = async (chat) => {
+    const nextPinned = !chat.isPinned;
+    setChats((prev) =>
+      prev.map((c) => (c.id === chat.id ? { ...c, isPinned: nextPinned } : c))
+    );
+    try {
+      await apiService.updateChatMeta(chat.id, { is_pinned: nextPinned });
+    } catch (e) {
+    }
+  };
+
+  const handleToggleMute = async (chat) => {
+    const nextMuted = !chat.isMuted;
+    setChats((prev) =>
+      prev.map((c) => (c.id === chat.id ? { ...c, isMuted: nextMuted } : c))
+    );
+    try {
+      await apiService.updateChatMeta(chat.id, { is_muted: nextMuted });
+    } catch (e) {
+    }
+  };
+
+  const handleArchive = async (chat) => {
+    const nextArchived = !chat.isArchived;
+    setChats((prev) =>
+      prev.map((c) => (c.id === chat.id ? { ...c, isArchived: nextArchived } : c))
+    );
+    try {
+      await apiService.updateChatMeta(chat.id, { is_archived: nextArchived });
+    } catch (e) {
+    }
+  };
+
+  const handleDelete = (chat) => {
+    Alert.alert(
+      "Delete Conversation",
+      `Are you sure you want to delete your conversation with ${chat.name}? This will remove it from your chat list.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setChats((prev) => prev.filter((c) => c.id !== chat.id));
+            try {
+              await apiService.deleteChat(chat.id);
+            } catch (e) {
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const activeChatsList = chats.filter((c) => !c.isArchived);
+
+  const filteredChats = activeChatsList.filter((chat) => {
     const matchesFilter =
       activeFilter === "unread" ? (Number(chat.unreadCount) || 0) > 0 : true;
 
@@ -65,14 +229,18 @@ export default function ChatListScreen({ navigation }) {
 
     const query = searchQuery.toLowerCase().trim();
     const nameMatches = chat.name.toLowerCase().includes(query);
-    const messageMatches = (chat.messages || []).some((m) =>
-      m.text.toLowerCase().includes(query)
-    );
+    const messageMatches = (chat.lastMessage || "").toLowerCase().includes(query);
 
     return nameMatches || messageMatches;
   });
 
-  const unreadTotal = chats.reduce(
+  filteredChats.sort((a, b) => {
+    if (a.isPinned && !b.isPinned) return -1;
+    if (!a.isPinned && b.isPinned) return 1;
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
+
+  const unreadTotal = activeChatsList.reduce(
     (acc, curr) => acc + (Number(curr.unreadCount) || 0),
     0
   );
@@ -90,7 +258,8 @@ export default function ChatListScreen({ navigation }) {
             Chats
           </Text>
           <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-            {chats.length} active discussions
+            {user ? `${user.name} • ` : ""}
+            {activeChatsList.length} conversations
           </Text>
         </View>
 
@@ -136,7 +305,7 @@ export default function ChatListScreen({ navigation }) {
               },
             ]}
           >
-            All ({chats.length})
+            All ({activeChatsList.length})
           </Text>
         </Pressable>
 
@@ -191,15 +360,24 @@ export default function ChatListScreen({ navigation }) {
         data={filteredChats}
         keyExtractor={(item) => String(item.id)}
         renderItem={({ item }) => (
-          <ChatItem
+          <SwipeableChatItem
             chat={item}
+            isTyping={Boolean(typingMap[item.id])}
             onPress={() =>
               navigation.navigate("IndividualChat", {
                 chatId: item.id,
+                partnerId: item.partnerId,
                 name: item.name,
                 avatar: item.avatar,
+                avatarColor: item.avatarColor,
+                isOnline: item.isOnline,
+                lastSeen: item.lastSeen,
               })
             }
+            onPin={handleTogglePin}
+            onMute={handleToggleMute}
+            onArchive={handleArchive}
+            onDelete={handleDelete}
           />
         )}
         refreshControl={
