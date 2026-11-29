@@ -29,18 +29,32 @@ export function createWebSocketServer(httpServer) {
     return sentCount > 0;
   }
 
+  function isUserConnected(userId) {
+    const sockets = userSockets.get(Number(userId));
+    if (!sockets) return false;
+    for (const socket of sockets) {
+      if (socket.readyState === socket.OPEN) return true;
+    }
+    return false;
+  }
+
   function broadcastPresence(userId, isOnline, lastSeen) {
     const settings = getUserSettings(userId);
-    const masked = applyVisibilityMask({ online: isOnline ? 1 : 0, last_seen: lastSeen }, settings);
-    const payload = JSON.stringify({
-      type: "presence",
-      userId,
-      isOnline: masked.isOnline,
-      lastSeen: masked.lastSeen
-    });
     for (const client of wss.clients) {
-      if (client.readyState === client.OPEN) {
-        client.send(payload);
+      if (client.readyState === client.OPEN && client.userId) {
+        const masked = applyVisibilityMask(
+          { id: userId, online: isOnline ? 1 : 0, last_seen: lastSeen },
+          settings,
+          client.userId
+        );
+        client.send(
+          JSON.stringify({
+            type: "presence",
+            userId,
+            isOnline: masked.isOnline,
+            lastSeen: masked.lastSeen
+          })
+        );
       }
     }
   }
@@ -56,12 +70,12 @@ export function createWebSocketServer(httpServer) {
       if (token) {
         const decoded = jwt.verify(token, JWT_SECRET);
         authUser = db.prepare(`
-          SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+          SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
           FROM users WHERE id = ?
         `).get(decoded.id);
       } else if (userIdParam) {
         authUser = db.prepare(`
-          SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+          SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
           FROM users WHERE id = ?
         `).get(Number(userIdParam));
       }
@@ -75,6 +89,7 @@ export function createWebSocketServer(httpServer) {
     }
 
     const userId = authUser.id;
+    socket.userId = userId;
 
     if (!userSockets.has(userId)) {
       userSockets.set(userId, new Set());
@@ -170,12 +185,19 @@ export function createWebSocketServer(httpServer) {
       if (type === "message:send") {
         const convId = Number(data.conversationId);
         const text = String(data.text || "").trim();
-        const clientMsgId = data.clientMsgId || String(Date.now());
+        const mediaUrl = data.mediaUrl ? String(data.mediaUrl).trim() : null;
+        const mediaType = data.mediaType ? String(data.mediaType).trim() : (mediaUrl ? "image" : null);
+        const clientMsgId = data.clientMsgId ? String(data.clientMsgId) : String(Date.now());
 
-        if (!convId || !text) {
+        if (!convId || (!text && !mediaUrl)) {
+          socket.send(JSON.stringify({
+            type: "message:error",
+            clientMsgId,
+            error: "Conversation ID and message content are required"
+          }));
           socket.send(JSON.stringify({
             type: "error",
-            message: "Conversation ID and non-empty text are required"
+            message: "Conversation ID and non-empty text or media are required"
           }));
           return;
         }
@@ -186,6 +208,11 @@ export function createWebSocketServer(httpServer) {
         `).get(convId, userId, userId);
 
         if (!conv) {
+          socket.send(JSON.stringify({
+            type: "message:error",
+            clientMsgId,
+            error: "Conversation not found or unauthorized"
+          }));
           socket.send(JSON.stringify({
             type: "error",
             message: "Conversation not found or unauthorized"
@@ -202,23 +229,56 @@ export function createWebSocketServer(httpServer) {
 
         if (isBlocked) {
           socket.send(JSON.stringify({
+            type: "message:error",
+            clientMsgId,
+            error: "Cannot send message to this user"
+          }));
+          socket.send(JSON.stringify({
             type: "error",
             message: "Cannot send message to this user"
           }));
           return;
         }
 
+        if (clientMsgId) {
+          const existing = db.prepare(`
+            SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+            FROM messages
+            WHERE conversation_id = ? AND sender_id = ? AND client_msg_id = ?
+          `).get(convId, userId, clientMsgId);
+
+          if (existing) {
+            socket.send(JSON.stringify({
+              type: "message:ack",
+              clientMsgId,
+              message: existing
+            }));
+            return;
+          }
+        }
+
         const now = Date.now();
         const time = formatTime(new Date(now));
-        const recipientIsConnected = userSockets.has(recipientId) && userSockets.get(recipientId).size > 0;
+        const recipientIsConnected = isUserConnected(recipientId);
         const initialStatus = recipientIsConnected ? "delivered" : "sent";
 
         const insertStmt = db.prepare(`
-          INSERT INTO messages (conversation_id, sender_id, recipient_id, text, time, status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO messages (conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
-        const insertResult = insertStmt.run(convId, userId, recipientId, text, time, initialStatus, now);
+        const insertResult = insertStmt.run(
+          convId,
+          userId,
+          recipientId,
+          text,
+          mediaUrl,
+          mediaType,
+          clientMsgId,
+          time,
+          initialStatus,
+          now
+        );
         const serverMsgId = Number(insertResult.lastInsertRowid);
 
         db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(now, convId);
@@ -233,6 +293,9 @@ export function createWebSocketServer(httpServer) {
           sender_id: userId,
           recipient_id: recipientId,
           text,
+          media_url: mediaUrl,
+          media_type: mediaType,
+          client_msg_id: clientMsgId,
           time,
           status: initialStatus,
           created_at: now
@@ -252,7 +315,7 @@ export function createWebSocketServer(httpServer) {
 
         const isActivelyViewing = activeChats.has(`${recipientId}:${convId}`);
         if (!isActivelyViewing) {
-          sendPushNotification(recipientId, authUser, text, convId);
+          sendPushNotification(recipientId, authUser, text, convId, mediaType);
         }
       }
     });
@@ -278,5 +341,5 @@ export function createWebSocketServer(httpServer) {
     });
   });
 
-  return { wss, userSockets };
+  return { wss, userSockets, activeChats, sendToUser, isUserConnected, broadcastPresence };
 }

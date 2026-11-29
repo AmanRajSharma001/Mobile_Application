@@ -7,7 +7,6 @@ import {
   Pressable,
   Modal,
   Alert,
-  Linking,
   FlatList,
 } from "react-native";
 import { useTheme } from "../theme";
@@ -28,33 +27,15 @@ import {
 } from "../components/common";
 
 export default function SettingsScreen({ navigation }) {
-  const { colors, spacing, fontSize, fontWeight, isDarkMode, toggleTheme } = useTheme();
-  const { user, userSettings, updateProfile, updateSettings, logout } = useAuth();
-
-  const [loading, setLoading] = useState(false);
-  const [profile, setProfile] = useState(user || null);
-
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [vibrationEnabled, setVibrationEnabled] = useState(true);
-  const [previewEnabled, setPreviewEnabled] = useState(true);
-
-  const [lastSeenVisibility, setLastSeenVisibility] = useState("everyone");
-  const [onlineStatusEnabled, setOnlineStatusEnabled] = useState(true);
-  const [readReceiptsEnabled, setReadReceiptsEnabled] = useState(true);
+  const { colors, fontSize, isDarkMode, toggleTheme } = useTheme();
+  const { user, updateSettings, logout } = useAuth();
 
   const [serverUrl, setServerUrl] = useState(getApiBaseUrl());
   const [serverModalVisible, setServerModalVisible] = useState(false);
   const [editServerText, setEditServerText] = useState(getApiBaseUrl());
   const [serverStatus, setServerStatus] = useState("unknown");
-
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [editName, setEditName] = useState("");
-  const [editPhone, setEditPhone] = useState("");
-  const [editAbout, setEditAbout] = useState("");
-  const [formErrors, setFormErrors] = useState({});
-
   const [osPermStatus, setOsPermStatus] = useState("unknown");
+
   const [passwordModalVisible, setPasswordModalVisible] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -66,135 +47,17 @@ export default function SettingsScreen({ navigation }) {
   const [mutedChats, setMutedChats] = useState([]);
   const [mutedLoading, setMutedLoading] = useState(false);
 
-  const initSettings = useCallback(async () => {
-    if (user) {
-      setProfile(user);
-      setEditName(user.name || "");
-      setEditPhone(user.phone || "");
-      setEditAbout(user.about || "");
-    }
-
+  const refreshStatus = useCallback(async () => {
+    setServerUrl(getApiBaseUrl());
     const perm = await notificationService.getPermissionStatusAsync();
     setOsPermStatus(perm.status);
-
-    try {
-      const remoteSettings = await apiService.getSettings();
-      if (remoteSettings) {
-        const notifOn = Boolean(remoteSettings.notifications_enabled);
-        const soundOn = Boolean(remoteSettings.sound_enabled);
-        setNotificationsEnabled(notifOn);
-        setSoundEnabled(soundOn);
-        setVibrationEnabled(Boolean(remoteSettings.vibration_enabled));
-        setPreviewEnabled(Boolean(remoteSettings.preview_enabled));
-        setLastSeenVisibility(remoteSettings.last_seen_visibility || "everyone");
-        setOnlineStatusEnabled(Boolean(remoteSettings.online_visibility));
-        setReadReceiptsEnabled(Boolean(remoteSettings.read_receipts_enabled));
-        notificationService.setLocalPreferences({
-          notifications_enabled: notifOn,
-          sound_enabled: soundOn,
-        });
-      }
-    } catch (e) {
-      if (userSettings) {
-        setNotificationsEnabled(Boolean(userSettings.notifications_enabled));
-        setSoundEnabled(Boolean(userSettings.sound_enabled));
-        setVibrationEnabled(Boolean(userSettings.vibration_enabled));
-        setPreviewEnabled(Boolean(userSettings.preview_enabled));
-        setLastSeenVisibility(userSettings.last_seen_visibility || "everyone");
-        setOnlineStatusEnabled(Boolean(userSettings.online_visibility));
-        setReadReceiptsEnabled(Boolean(userSettings.read_receipts_enabled));
-      }
-    }
-  }, [user, userSettings]);
+  }, []);
 
   useEffect(() => {
-    initSettings();
-  }, [initSettings]);
-
-  const handleToggleNotifications = async (val) => {
-    setNotificationsEnabled(val);
-    notificationService.setLocalPreferences({ notifications_enabled: val });
-    try {
-      await updateSettings({ notifications_enabled: val ? 1 : 0 });
-    } catch (e) {
-    }
-  };
-
-  const handleToggleSound = async (val) => {
-    setSoundEnabled(val);
-    notificationService.setLocalPreferences({ sound_enabled: val });
-    try {
-      await updateSettings({ sound_enabled: val ? 1 : 0 });
-    } catch (e) {
-    }
-  };
-
-  const handleToggleVibration = async (val) => {
-    setVibrationEnabled(val);
-    try {
-      await updateSettings({ vibration_enabled: val ? 1 : 0 });
-    } catch (e) {
-    }
-  };
-
-  const handleTogglePreview = async (val) => {
-    setPreviewEnabled(val);
-    try {
-      await updateSettings({ preview_enabled: val ? 1 : 0 });
-    } catch (e) {
-    }
-  };
-
-  const handleToggleOnline = async (val) => {
-    setOnlineStatusEnabled(val);
-    try {
-      await updateSettings({ online_visibility: val ? 1 : 0 });
-    } catch (e) {
-    }
-  };
-
-  const handleToggleReadReceipts = async (val) => {
-    setReadReceiptsEnabled(val);
-    try {
-      await updateSettings({ read_receipts_enabled: val ? 1 : 0 });
-    } catch (e) {
-    }
-  };
-
-  const handleChangeLastSeen = async (option) => {
-    setLastSeenVisibility(option);
-    try {
-      await updateSettings({ last_seen_visibility: option });
-    } catch (e) {
-    }
-  };
-
-  const validateEditForm = () => {
-    const errors = {};
-    if (!editName.trim()) {
-      errors.name = "Name cannot be empty.";
-    }
-    setFormErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  const handleSaveProfile = async () => {
-    if (!validateEditForm()) return;
-
-    try {
-      const updated = await updateProfile({
-        name: editName.trim(),
-        phone: editPhone.trim(),
-        about: editAbout.trim() || "Available",
-      });
-      setProfile(updated);
-      setEditModalVisible(false);
-      setFormErrors({});
-      Alert.alert("Success", "Your profile has been updated.");
-    } catch (err) {
-      Alert.alert("Error", err.message || "Failed to update profile");
-    }
-  };
+    refreshStatus();
+    const unsub = navigation.addListener("focus", refreshStatus);
+    return unsub;
+  }, [navigation, refreshStatus]);
 
   const handleSaveServerUrl = async () => {
     const clean = await setCustomServerUrl(editServerText);
@@ -285,10 +148,6 @@ export default function SettingsScreen({ navigation }) {
           style: "destructive",
           onPress: async () => {
             await logout();
-            navigation.reset({
-              index: 0,
-              routes: [{ name: "Login" }],
-            });
           },
         },
       ]
@@ -298,16 +157,15 @@ export default function SettingsScreen({ navigation }) {
   const handleResetData = () => {
     Alert.alert(
       "Reset All Local Data",
-      "This will clear locally cached chats and restore default demo configuration. Continue?",
+      "This will clear locally cached chats, drafts and preferences. Continue?",
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Reset",
           style: "destructive",
           onPress: async () => {
-            await storageService.resetAllData();
-            initSettings();
-            Alert.alert("Reset Completed", "Local cache has been refreshed.");
+            await storageService.resetAllData(user?.id);
+            Alert.alert("Reset Completed", "Local cache has been cleared.");
           },
         },
       ]
@@ -325,24 +183,25 @@ export default function SettingsScreen({ navigation }) {
       <Card style={styles.profileCard}>
         <View style={styles.profileTop}>
           <Avatar
-            text={profile?.name || "User"}
+            text={user?.name || "User"}
+            imageUrl={user?.avatar_url}
             size={72}
-            backgroundColor={profile?.avatar_color || "#1f7aec"}
+            backgroundColor={user?.avatar_color || "#1f7aec"}
           />
           <View style={styles.profileDetails}>
             <Text style={[styles.profileName, { color: colors.text, fontSize: fontSize.title }]}>
-              {profile?.name || "User"}
+              {user?.name || "User"}
             </Text>
-            {profile?.username ? (
+            {user?.username ? (
               <Text style={[styles.profileHandle, { color: colors.primary, fontSize: fontSize.caption }]}>
-                @{profile.username}
+                @{user.username}
               </Text>
             ) : null}
             <Text style={[styles.profilePhone, { color: colors.textSecondary, fontSize: fontSize.small }]}>
-              {profile?.phone || "No phone linked"}
+              {user?.phone || "No phone linked"}
             </Text>
             <Text style={[styles.profileAbout, { color: colors.textMuted, fontSize: fontSize.caption }]} numberOfLines={2}>
-              "{profile?.about || "Available"}"
+              "{user?.about || "Available"}"
             </Text>
           </View>
         </View>
@@ -350,12 +209,114 @@ export default function SettingsScreen({ navigation }) {
         <Divider marginVertical={14} />
 
         <Button
-          title="Edit Profile"
+          title="Edit Profile & Photo"
           variant="outline"
           size="sm"
-          onPress={() => setEditModalVisible(true)}
+          onPress={() => navigation.navigate("EditProfile")}
           fullWidth={true}
         />
+      </Card>
+
+      <View style={styles.sectionHeader}>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
+          PREFERENCES & PRIVACY
+        </Text>
+      </View>
+      <Card style={styles.settingsGroup}>
+        <Pressable
+          style={styles.settingRow}
+          onPress={() => navigation.navigate("NotificationSettings")}
+        >
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Notification Settings</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Push alerts, sound, vibration, previews ({osPermStatus === "granted" ? "Allowed" : "Check OS"})
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>Open ➔</Text>
+        </Pressable>
+
+        <Divider marginVertical={10} />
+
+        <Pressable
+          style={styles.settingRow}
+          onPress={() => navigation.navigate("PrivacySettings")}
+        >
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Privacy Settings</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Last seen, online indicator, read receipts, blocked contacts
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>Open ➔</Text>
+        </Pressable>
+
+        <Divider marginVertical={10} />
+
+        <View style={styles.settingRow}>
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Dark Mode</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              {isDarkMode ? "Dark palette active" : "Light palette active"}
+            </Text>
+          </View>
+          <Switch
+            value={isDarkMode}
+            onValueChange={handleToggleDarkMode}
+            trackColor={{ false: colors.border, true: colors.primary }}
+            thumbColor="#ffffff"
+          />
+        </View>
+      </Card>
+
+      <View style={styles.sectionHeader}>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
+          CHAT PREFERENCES
+        </Text>
+      </View>
+      <Card style={styles.settingsGroup}>
+        <Pressable
+          style={styles.settingRow}
+          onPress={() => navigation.navigate("ArchivedChats")}
+        >
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Archived Conversations</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Review and unarchive saved discussions
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
+        </Pressable>
+
+        <Divider marginVertical={10} />
+
+        <Pressable
+          style={styles.settingRow}
+          onPress={handleOpenMutedChats}
+        >
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Muted Conversations</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              Manage conversations with silenced alerts
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
+        </Pressable>
+
+        <Divider marginVertical={10} />
+
+        <Pressable
+          style={styles.settingRow}
+          onPress={() => navigation.navigate("BlockedUsers")}
+        >
+          <View style={styles.settingTextGroup}>
+            <Text style={[styles.settingLabel, { color: colors.text }]}>Blocked Contacts</Text>
+            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
+              View and unblock restricted users
+            </Text>
+          </View>
+          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
+        </Pressable>
       </Card>
 
       <View style={styles.sectionHeader}>
@@ -434,261 +395,15 @@ export default function SettingsScreen({ navigation }) {
 
       <View style={styles.sectionHeader}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          NOTIFICATIONS PREFERENCES
-        </Text>
-      </View>
-      <Card style={styles.settingsGroup}>
-        <View style={styles.settingRow}>
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Push Notifications</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Receive real-time alerts for incoming messages
-            </Text>
-          </View>
-          <Switch
-            value={notificationsEnabled}
-            onValueChange={handleToggleNotifications}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#ffffff"
-          />
-        </View>
-
-        <Divider marginVertical={10} />
-
-        <View style={styles.settingRow}>
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Notification Sound</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Play sound when a notification is delivered
-            </Text>
-          </View>
-          <Switch
-            value={soundEnabled}
-            onValueChange={handleToggleSound}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#ffffff"
-          />
-        </View>
-
-        <Divider marginVertical={10} />
-
-        <View style={styles.settingRow}>
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Vibration</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Vibrate phone for message alerts
-            </Text>
-          </View>
-          <Switch
-            value={vibrationEnabled}
-            onValueChange={handleToggleVibration}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#ffffff"
-          />
-        </View>
-
-        <Divider marginVertical={10} />
-
-        <View style={styles.settingRow}>
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Message Previews</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Show message text preview in push banner
-            </Text>
-          </View>
-          <Switch
-            value={previewEnabled}
-            onValueChange={handleTogglePreview}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#ffffff"
-          />
-        </View>
-      </Card>
-
-      <Card style={styles.noticeCard}>
-        <View style={styles.noticeHeader}>
-          <Text style={[styles.noticeTitle, { color: colors.primary }]}>
-            ℹ️ Device Notification Permissions
-          </Text>
-          <Text
-            style={[
-              styles.permBadge,
-              {
-                color: osPermStatus === "granted" ? colors.success : colors.warning,
-              },
-            ]}
-          >
-            {osPermStatus === "granted" ? "Allowed" : osPermStatus === "denied" ? "Blocked in OS" : "Pending"}
-          </Text>
-        </View>
-        <Text style={[styles.noticeText, { color: colors.textSecondary }]}>
-          OS-level permissions control whether notifications appear on your lock screen and banner. If alerts are blocked at the system level, enable them in your device's System Settings.
-        </Text>
-        <Pressable
-          onPress={() => Linking.openSettings()}
-          style={[styles.osSettingsBtn, { borderColor: colors.primary }]}
-        >
-          <Text style={[styles.osSettingsBtnText, { color: colors.primary }]}>
-            Open Device Settings
-          </Text>
-        </Pressable>
-      </Card>
-
-      <View style={styles.sectionHeader}>
-        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          PRIVACY & SECURITY
-        </Text>
-      </View>
-      <Card style={styles.settingsGroup}>
-        <View style={styles.privacyColumn}>
-          <Text style={[styles.settingLabel, { color: colors.text }]}>Who Can See Last Seen</Text>
-          <View style={styles.chipsRow}>
-            {["everyone", "contacts", "nobody"].map((opt) => (
-              <Pressable
-                key={opt}
-                onPress={() => handleChangeLastSeen(opt)}
-                style={[
-                  styles.optionChip,
-                  {
-                    backgroundColor:
-                      lastSeenVisibility === opt ? colors.primary : colors.surfaceSubtle,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.optionChipText,
-                    {
-                      color: lastSeenVisibility === opt ? "#ffffff" : colors.text,
-                      fontWeight: lastSeenVisibility === opt ? "700" : "500",
-                    },
-                  ]}
-                >
-                  {opt.charAt(0).toUpperCase() + opt.slice(1)}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        <Divider marginVertical={10} />
-
-        <View style={styles.settingRow}>
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Online Presence</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Broadcast green indicator when connected
-            </Text>
-          </View>
-          <Switch
-            value={onlineStatusEnabled}
-            onValueChange={handleToggleOnline}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#ffffff"
-          />
-        </View>
-
-        <Divider marginVertical={10} />
-
-        <View style={styles.settingRow}>
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Read Receipts</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Show blue double checks when messages are opened
-            </Text>
-          </View>
-          <Switch
-            value={readReceiptsEnabled}
-            onValueChange={handleToggleReadReceipts}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#ffffff"
-          />
-        </View>
-
-        <Divider marginVertical={10} />
-
-        <Pressable
-          style={styles.settingRow}
-          onPress={() => navigation.navigate("BlockedUsers")}
-        >
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Blocked Contacts</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Manage blocked users and unblock permissions
-            </Text>
-          </View>
-          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
-        </Pressable>
-      </Card>
-
-      <View style={styles.sectionHeader}>
-        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          CHAT PREFERENCES
-        </Text>
-      </View>
-      <Card style={styles.settingsGroup}>
-        <Pressable
-          style={styles.settingRow}
-          onPress={() => navigation.navigate("ArchivedChats")}
-        >
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Archived Conversations</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Review and unarchive saved discussions
-            </Text>
-          </View>
-          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
-        </Pressable>
-
-        <Divider marginVertical={10} />
-
-        <Pressable
-          style={styles.settingRow}
-          onPress={handleOpenMutedChats}
-        >
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Muted Conversations</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Manage conversations with silenced alerts
-            </Text>
-          </View>
-          <Text style={[styles.arrowIndicator, { color: colors.primary }]}>View ➔</Text>
-        </Pressable>
-      </Card>
-
-      <View style={styles.sectionHeader}>
-        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          APPEARANCE & THEME
-        </Text>
-      </View>
-      <Card style={styles.settingsGroup}>
-        <View style={styles.settingRow}>
-          <View style={styles.settingTextGroup}>
-            <Text style={[styles.settingLabel, { color: colors.text }]}>Dark Mode</Text>
-            <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              {isDarkMode ? "Dark palette active" : "Light palette active"}
-            </Text>
-          </View>
-          <Switch
-            value={isDarkMode}
-            onValueChange={handleToggleDarkMode}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#ffffff"
-          />
-        </View>
-      </Card>
-
-      <View style={styles.sectionHeader}>
-        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
           STORAGE & DIAGNOSTICS
         </Text>
       </View>
       <Card style={styles.settingsGroup}>
         <Pressable onPress={handleResetData} style={styles.actionRow}>
-          <View>
+          <View style={styles.settingTextGroup}>
             <Text style={[styles.dangerLabel, { color: colors.danger }]}>Clear Local Cache</Text>
             <Text style={[styles.settingSub, { color: colors.textSecondary }]}>
-              Refresh locally saved chats and contacts
+              Clear locally cached chats, drafts and preferences
             </Text>
           </View>
           <Text style={[styles.dangerAction, { color: colors.danger }]}>Clear</Text>
@@ -703,7 +418,7 @@ export default function SettingsScreen({ navigation }) {
       <Card style={styles.settingsGroup}>
         <View style={styles.settingRow}>
           <Text style={[styles.settingLabel, { color: colors.text }]}>Application Version</Text>
-          <Text style={[styles.settingSub, { color: colors.textSecondary }]}>1.0.0 (Day 2 Build)</Text>
+          <Text style={[styles.settingSub, { color: colors.textSecondary }]}>1.0.0</Text>
         </View>
         <Divider marginVertical={10} />
         <View style={styles.settingRow}>
@@ -720,61 +435,6 @@ export default function SettingsScreen({ navigation }) {
       <View style={styles.bottomSpace} />
 
       <Modal
-        visible={editModalVisible}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setEditModalVisible(false)}
-      >
-        <View style={[styles.modalOverlay, { backgroundColor: colors.modalOverlay }]}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: colors.text, fontSize: fontSize.title }]}>
-                Edit Profile
-              </Text>
-              <IconButton icon="✕" size={32} onPress={() => setEditModalVisible(false)} />
-            </View>
-
-            <Input
-              label="Display Name"
-              value={editName}
-              onChangeText={setEditName}
-              error={formErrors.name}
-            />
-
-            <Input
-              label="Phone Number"
-              value={editPhone}
-              onChangeText={setEditPhone}
-              keyboardType="phone-pad"
-            />
-
-            <Input
-              label="About / Status"
-              value={editAbout}
-              onChangeText={setEditAbout}
-              multiline
-              numberOfLines={2}
-            />
-
-            <View style={styles.modalFooter}>
-              <Button
-                title="Cancel"
-                variant="outline"
-                onPress={() => setEditModalVisible(false)}
-                style={styles.footerBtn}
-              />
-              <Button
-                title="Save Changes"
-                variant="primary"
-                onPress={handleSaveProfile}
-                style={styles.footerBtn}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
         visible={serverModalVisible}
         animationType="fade"
         transparent={true}
@@ -789,11 +449,11 @@ export default function SettingsScreen({ navigation }) {
               <IconButton icon="✕" size={32} onPress={() => setServerModalVisible(false)} />
             </View>
             <Text style={[styles.modalDesc, { color: colors.textSecondary }]}>
-              Enter your computer's LAN IP address to connect directly from a physical Android device on the same Wi-Fi.
+              Enter your backend URL (e.g., https://your-server.example.com or LAN IP http://192.168.x.x:3001).
             </Text>
 
             <Input
-              label="Host URL (e.g. http://192.168.1.10:3001)"
+              label="Host URL"
               value={editServerText}
               onChangeText={setEditServerText}
               autoCapitalize="none"
@@ -901,7 +561,7 @@ export default function SettingsScreen({ navigation }) {
                 style={styles.mutedList}
                 renderItem={({ item }) => (
                   <View style={[styles.mutedRow, { borderBottomColor: colors.border }]}>
-                    <Avatar text={item.name} size={40} backgroundColor={item.avatarColor} />
+                    <Avatar text={item.name} imageUrl={item.avatarUrl} size={40} backgroundColor={item.avatarColor} />
                     <View style={styles.mutedInfo}>
                       <Text style={[styles.mutedName, { color: colors.text }]}>{item.name}</Text>
                       <Text style={[styles.settingSub, { color: colors.textSecondary }]} numberOfLines={1}>
@@ -1016,42 +676,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     fontSize: 14,
   },
-  noticeCard: {
-    marginHorizontal: 16,
-    marginVertical: 8,
-    padding: 14,
-    borderRadius: 12,
-  },
-  noticeTitle: {
-    fontWeight: "700",
-    fontSize: 13,
-  },
-  noticeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 6,
-  },
-  permBadge: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  noticeText: {
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  osSettingsBtn: {
-    marginTop: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignSelf: "flex-start",
-  },
-  osSettingsBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
   errorText: {
     fontSize: 13,
     fontWeight: "600",
@@ -1090,21 +714,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     paddingVertical: 20,
-  },
-  privacyColumn: {
-    gap: 10,
-  },
-  chipsRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  optionChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 14,
-  },
-  optionChipText: {
-    fontSize: 12,
   },
   bottomSpace: {
     height: 36,

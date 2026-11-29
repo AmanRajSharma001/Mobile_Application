@@ -17,6 +17,7 @@ import {
   Avatar,
   LoadingIndicator,
   EmptyState,
+  ErrorBanner,
 } from "../components/common";
 
 const AVATAR_COLORS = [
@@ -42,14 +43,17 @@ export default function ContactsScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   const loadUsers = useCallback(async () => {
     try {
+      setError(null);
       const results = await apiService.searchUsers("");
       const filtered = results.filter((u) => u.id !== user?.id);
       setUsers(filtered);
     } catch (e) {
       setUsers([]);
+      setError(e.message || "Failed to load contacts.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -74,11 +78,13 @@ export default function ContactsScreen({ navigation }) {
       return;
     }
     setSearchLoading(true);
+    setError(null);
     try {
       const results = await apiService.searchUsers(query.trim());
       const filtered = results.filter((u) => u.id !== user?.id);
       setUsers(filtered);
     } catch (e) {
+      setError(e.message || "Search failed. Please try again.");
     } finally {
       setSearchLoading(false);
     }
@@ -94,6 +100,7 @@ export default function ContactsScreen({ navigation }) {
         name: contactName,
         partnerId: contact.id,
         avatar: contact.avatar,
+        avatarUrl: contact.avatar_url,
         avatarColor: contactColor,
         isOnline: Boolean(contact.online),
         lastSeen: contact.last_seen,
@@ -114,6 +121,7 @@ export default function ContactsScreen({ navigation }) {
         phone: contact.phone,
         about: contact.about,
         avatar: contact.avatar,
+        avatarUrl: contact.avatar_url,
         avatarColor: contactColor,
         isOnline: Boolean(contact.online),
         lastSeen: contact.last_seen,
@@ -159,6 +167,14 @@ export default function ContactsScreen({ navigation }) {
         </View>
       </View>
 
+      {error ? (
+        <ErrorBanner
+          message={error}
+          onRetry={() => (searchQuery ? handleSearch(searchQuery) : loadUsers())}
+          onDismiss={() => setError(null)}
+        />
+      ) : null}
+
       {searchLoading ? (
         <LoadingIndicator message="Searching..." />
       ) : (
@@ -191,6 +207,7 @@ export default function ContactsScreen({ navigation }) {
               >
                 <Avatar
                   text={contactName}
+                  imageUrl={item.avatar_url}
                   size={50}
                   backgroundColor={contactColor}
                   isOnline={isOnline}

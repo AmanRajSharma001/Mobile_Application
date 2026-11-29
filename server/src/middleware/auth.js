@@ -25,7 +25,7 @@ export function authenticateToken(req, res, next) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     const user = db.prepare(`
-      SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen, push_token
+      SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen, push_token
       FROM users WHERE id = ?
     `).get(decoded.id);
 

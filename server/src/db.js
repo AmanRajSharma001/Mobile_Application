@@ -19,6 +19,7 @@ db.exec(`
     phone TEXT,
     about TEXT DEFAULT 'Available',
     avatar TEXT,
+    avatar_url TEXT,
     avatar_color TEXT DEFAULT '#1f7aec',
     online INTEGER DEFAULT 0,
     last_seen TEXT,
@@ -40,7 +41,10 @@ db.exec(`
     conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    text TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    media_url TEXT,
+    media_type TEXT,
+    client_msg_id TEXT,
     time TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'sent',
     created_at INTEGER NOT NULL
@@ -78,6 +82,25 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
   CREATE INDEX IF NOT EXISTS idx_conversations_p1 ON conversations(participant1_id);
   CREATE INDEX IF NOT EXISTS idx_conversations_p2 ON conversations(participant2_id);
+`);
+
+function ensureColumn(tableName, columnName, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  const exists = cols.some((c) => c.name === columnName);
+  if (!exists) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+  }
+}
+
+ensureColumn("users", "avatar_url", "TEXT");
+ensureColumn("messages", "media_url", "TEXT");
+ensureColumn("messages", "media_type", "TEXT");
+ensureColumn("messages", "client_msg_id", "TEXT");
+
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_msg
+  ON messages(conversation_id, sender_id, client_msg_id)
+  WHERE client_msg_id IS NOT NULL;
 `);
 
 export function seedInitialData() {

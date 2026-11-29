@@ -1,18 +1,21 @@
 import React, { useState } from "react";
-import { StyleSheet, View, Text, Pressable, ScrollView, Alert } from "react-native";
+import { StyleSheet, View, Text, Pressable, ScrollView, Modal, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTheme } from "../theme";
 import { useAuth } from "../context/AuthContext";
-import { Input, Button, ErrorBanner, Card } from "../components/common";
+import { getApiBaseUrl, setCustomServerUrl } from "../config/api";
+import { Input, Button, ErrorBanner, Card, IconButton } from "../components/common";
 
 export default function LoginScreen({ navigation }) {
-  const { colors, spacing, fontSize, fontWeight } = useTheme();
-  const { login } = useAuth();
+  const { colors, fontSize } = useTheme();
+  const { login, sessionExpiredMessage, clearSessionExpiredMessage } = useAuth();
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [serverModalVisible, setServerModalVisible] = useState(false);
+  const [serverInput, setServerInput] = useState(getApiBaseUrl());
 
   const handleLogin = async (userToLogin, passToLogin) => {
     const u = userToLogin || username;
@@ -26,6 +29,7 @@ export default function LoginScreen({ navigation }) {
     try {
       setLoading(true);
       setError(null);
+      clearSessionExpiredMessage();
       await login(u.trim(), p);
     } catch (err) {
       setError(err.message || "Failed to sign in. Please verify your credentials.");
@@ -39,6 +43,15 @@ export default function LoginScreen({ navigation }) {
     setPassword("password123");
     handleLogin(demoUsername, "password123");
   };
+
+  const handleApplyServer = async () => {
+    const clean = await setCustomServerUrl(serverInput);
+    setServerInput(clean);
+    setServerModalVisible(false);
+    Alert.alert("Server Updated", `Backend URL set to:\n${clean}`);
+  };
+
+  const activeError = error || sessionExpiredMessage;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
@@ -55,8 +68,15 @@ export default function LoginScreen({ navigation }) {
           </Text>
         </View>
 
-        {error ? (
-          <ErrorBanner message={error} onDismiss={() => setError(null)} style={styles.errorBanner} />
+        {activeError ? (
+          <ErrorBanner
+            message={activeError}
+            onDismiss={() => {
+              setError(null);
+              clearSessionExpiredMessage();
+            }}
+            style={styles.errorBanner}
+          />
         ) : null}
 
         <Card style={styles.formCard}>
@@ -114,8 +134,59 @@ export default function LoginScreen({ navigation }) {
               <Text style={[styles.quickText, { color: colors.text }]}>👤 Priya (User 2)</Text>
             </Pressable>
           </View>
+
+          <Pressable
+            onPress={() => {
+              setServerInput(getApiBaseUrl());
+              setServerModalVisible(true);
+            }}
+            style={styles.serverLink}
+          >
+            <Text style={[styles.serverLinkText, { color: colors.textSecondary }]}>
+              Server: {getApiBaseUrl()} (Configure)
+            </Text>
+          </Pressable>
         </View>
       </ScrollView>
+
+      <Modal
+        visible={serverModalVisible}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setServerModalVisible(false)}
+      >
+        <View style={[styles.modalOverlay, { backgroundColor: colors.modalOverlay }]}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text, fontSize: fontSize.title }]}>
+                Backend Server URL
+              </Text>
+              <IconButton icon="✕" size={32} onPress={() => setServerModalVisible(false)} />
+            </View>
+            <Input
+              label="Server URL"
+              value={serverInput}
+              onChangeText={setServerInput}
+              autoCapitalize="none"
+              placeholder="https://your-backend.example.com"
+            />
+            <View style={styles.modalFooter}>
+              <Button
+                title="Cancel"
+                variant="outline"
+                onPress={() => setServerModalVisible(false)}
+                style={styles.footerBtn}
+              />
+              <Button
+                title="Save"
+                variant="primary"
+                onPress={handleApplyServer}
+                style={styles.footerBtn}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -190,5 +261,39 @@ const styles = StyleSheet.create({
   quickText: {
     fontSize: 13,
     fontWeight: "600",
+  },
+  serverLink: {
+    marginTop: 18,
+    paddingVertical: 6,
+  },
+  serverLinkText: {
+    fontSize: 12,
+    textDecorationLine: "underline",
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: "center",
+    padding: 20,
+  },
+  modalCard: {
+    borderRadius: 20,
+    padding: 20,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  modalTitle: {
+    fontWeight: "700",
+  },
+  modalFooter: {
+    flexDirection: "row",
+    gap: 12,
+    marginTop: 16,
+  },
+  footerBtn: {
+    flex: 1,
   },
 });

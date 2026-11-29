@@ -8,6 +8,7 @@ import {
   RefreshControl,
   Alert,
 } from "react-native";
+import NetInfo from "@react-native-community/netinfo";
 import { useTheme } from "../theme";
 import { useAuth } from "../context/AuthContext";
 import { apiService } from "../services/apiService";
@@ -24,8 +25,16 @@ import {
   IconButton,
 } from "../components/common";
 
+function formatIncomingPreview(message) {
+  if (!message) return "No messages yet";
+  if (message.media_type === "image") {
+    return message.text ? `📷 ${message.text}` : "📷 Photo";
+  }
+  return message.text || "No messages yet";
+}
+
 export default function ChatListScreen({ navigation }) {
-  const { colors, spacing, fontSize, fontWeight, isDarkMode, toggleTheme } = useTheme();
+  const { colors, fontSize, isDarkMode, toggleTheme } = useTheme();
   const { user, token, isAuthenticated } = useAuth();
 
   const [chats, setChats] = useState([]);
@@ -35,19 +44,29 @@ export default function ChatListScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [typingMap, setTypingMap] = useState({});
+  const [isNetworkOnline, setIsNetworkOnline] = useState(true);
+  const [isSocketConnected, setIsSocketConnected] = useState(socketService.isConnected);
 
   const typingTimeoutRef = useRef({});
 
   const loadChats = useCallback(async () => {
     try {
       setError(null);
-      if (isAuthenticated) {
+      if (isAuthenticated && user?.id) {
         try {
           const remoteData = await apiService.getChats();
           setChats(remoteData);
-          await storageService.saveChats(remoteData);
+          await storageService.saveCachedChats(user.id, remoteData);
           return;
         } catch (netErr) {
+          const cached = await storageService.getCachedChats(user.id);
+          setChats(cached);
+          setError(
+            cached.length > 0
+              ? "Offline mode: showing cached conversations."
+              : netErr.message || "Failed to load conversations."
+          );
+          return;
         }
       }
       const localData = await storageService.getChats();
@@ -58,10 +77,13 @@ export default function ChatListScreen({ navigation }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
     loadChats();
+    NetInfo.fetch().then((state) => {
+      setIsNetworkOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
+    });
     const unsubscribe = navigation.addListener("focus", () => {
       loadChats();
     });
@@ -83,7 +105,7 @@ export default function ChatListScreen({ navigation }) {
         if (existingIndex >= 0) {
           const updatedChat = {
             ...prevChats[existingIndex],
-            lastMessage: message.text,
+            lastMessage: formatIncomingPreview(message),
             lastTime: message.time,
             unreadCount: (Number(prevChats[existingIndex].unreadCount) || 0) + 1,
             updatedAt: message.created_at || Date.now(),
@@ -145,16 +167,42 @@ export default function ChatListScreen({ navigation }) {
       );
     };
 
+    const handleConnectionChange = (data) => {
+      const connected = Boolean(data?.isConnected);
+      setIsSocketConnected(connected);
+      if (connected) {
+        loadChats();
+      }
+    };
+
+    const handleForeground = () => {
+      loadChats();
+    };
+
+    const handleNetworkChange = (data) => {
+      const online = Boolean(data?.isOnline);
+      setIsNetworkOnline(online);
+      if (online) {
+        loadChats();
+      }
+    };
+
     const unsubMsg = socketService.on("message:receive", handleReceiveMessage);
     const unsubTyping = socketService.on("typing", handleTyping);
     const unsubPresence = socketService.on("presence", handlePresence);
     const unsubRead = socketService.on("message:read", handleRead);
+    const unsubConn = socketService.on("connection:change", handleConnectionChange);
+    const unsubFg = socketService.on("app:foreground", handleForeground);
+    const unsubNet = socketService.on("network:change", handleNetworkChange);
 
     return () => {
       unsubMsg();
       unsubTyping();
       unsubPresence();
       unsubRead();
+      unsubConn();
+      unsubFg();
+      unsubNet();
     };
   }, [loadChats]);
 
@@ -171,6 +219,7 @@ export default function ChatListScreen({ navigation }) {
     try {
       await apiService.updateChatMeta(chat.id, { is_pinned: nextPinned });
     } catch (e) {
+      setError("Failed to update pin status.");
     }
   };
 
@@ -182,6 +231,7 @@ export default function ChatListScreen({ navigation }) {
     try {
       await apiService.updateChatMeta(chat.id, { is_muted: nextMuted });
     } catch (e) {
+      setError("Failed to update mute status.");
     }
   };
 
@@ -193,6 +243,7 @@ export default function ChatListScreen({ navigation }) {
     try {
       await apiService.updateChatMeta(chat.id, { is_archived: nextArchived });
     } catch (e) {
+      setError("Failed to archive conversation.");
     }
   };
 
@@ -210,6 +261,8 @@ export default function ChatListScreen({ navigation }) {
             try {
               await apiService.deleteChat(chat.id);
             } catch (e) {
+              setError("Failed to delete conversation on server.");
+              loadChats();
             }
           },
         },
@@ -278,6 +331,24 @@ export default function ChatListScreen({ navigation }) {
           />
         </View>
       </View>
+
+      {!isNetworkOnline || !isSocketConnected ? (
+        <View
+          style={[
+            styles.connectionBanner,
+            { backgroundColor: !isNetworkOnline ? "#fee2e2" : "#fef3c7" },
+          ]}
+        >
+          <Text
+            style={[
+              styles.connectionText,
+              { color: !isNetworkOnline ? "#991b1b" : "#92400e" },
+            ]}
+          >
+            {!isNetworkOnline ? "Offline mode" : "Connecting to live updates..."}
+          </Text>
+        </View>
+      ) : null}
 
       <SearchBar
         value={searchQuery}
@@ -369,6 +440,7 @@ export default function ChatListScreen({ navigation }) {
                 partnerId: item.partnerId,
                 name: item.name,
                 avatar: item.avatar,
+                avatarUrl: item.avatarUrl,
                 avatarColor: item.avatarColor,
                 isOnline: item.isOnline,
                 lastSeen: item.lastSeen,
@@ -436,6 +508,18 @@ const styles = StyleSheet.create({
   },
   headerIcon: {
     marginRight: 6,
+  },
+  connectionBanner: {
+    marginHorizontal: 20,
+    marginBottom: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    alignItems: "center",
+  },
+  connectionText: {
+    fontSize: 12,
+    fontWeight: "600",
   },
   filtersContainer: {
     flexDirection: "row",

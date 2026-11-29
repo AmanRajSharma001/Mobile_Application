@@ -1,8 +1,8 @@
 import React from "react";
-import { StyleSheet, View, Text, Pressable, ScrollView, Alert } from "react-native";
+import { StyleSheet, View, Text, Pressable, Alert } from "react-native";
 import { useTheme } from "../theme";
 import { apiService } from "../services/apiService";
-import { ScreenContainer, Avatar, Card, Divider, Button, IconButton } from "../components/common";
+import { ScreenContainer, Avatar, Card, Divider, IconButton } from "../components/common";
 
 export default function UserProfileScreen({ route, navigation }) {
   const user = route.params?.user || {};
@@ -20,6 +20,7 @@ export default function UserProfileScreen({ route, navigation }) {
         partnerId: user.id,
         name: user.name,
         avatar: user.avatar,
+        avatarUrl: user.avatarUrl || user.avatar_url,
         avatarColor: user.avatarColor || user.avatar_color,
         isOnline: user.isOnline,
         lastSeen: user.lastSeen,
@@ -54,7 +55,7 @@ export default function UserProfileScreen({ route, navigation }) {
 
   return (
     <ScreenContainer scrollable={true}>
-      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+      <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
         <IconButton icon="←" size={36} onPress={() => navigation.goBack()} />
         <Text style={[styles.headerTitle, { color: colors.text, fontSize: fontSize.title }]}>
           Contact Info
@@ -64,6 +65,7 @@ export default function UserProfileScreen({ route, navigation }) {
       <View style={styles.profileSection}>
         <Avatar
           text={user.name}
+          imageUrl={user.avatarUrl || user.avatar_url}
           size={96}
           isOnline={Boolean(user.isOnline)}
           backgroundColor={user.avatarColor || user.avatar_color}
@@ -97,18 +99,10 @@ export default function UserProfileScreen({ route, navigation }) {
 
         <Pressable
           style={[styles.actionTile, { backgroundColor: colors.surfaceSubtle }]}
-          onPress={() => Alert.alert("Audio Call", `Calling ${user.name}...`)}
+          onPress={handleBlock}
         >
-          <Text style={styles.actionIcon}>📞</Text>
-          <Text style={[styles.actionLabel, { color: colors.text }]}>Audio</Text>
-        </Pressable>
-
-        <Pressable
-          style={[styles.actionTile, { backgroundColor: colors.surfaceSubtle }]}
-          onPress={() => Alert.alert("Video Call", `Calling ${user.name}...`)}
-        >
-          <Text style={styles.actionIcon}>📹</Text>
-          <Text style={[styles.actionLabel, { color: colors.text }]}>Video</Text>
+          <Text style={styles.actionIcon}>🚫</Text>
+          <Text style={[styles.actionLabel, { color: colors.danger }]}>Block</Text>
         </Pressable>
       </View>
 
@@ -123,7 +117,7 @@ export default function UserProfileScreen({ route, navigation }) {
         <View style={styles.infoRow}>
           <Text style={[styles.infoLabel, { color: colors.textSecondary }]}>Phone Number</Text>
           <Text style={[styles.infoValue, { color: colors.text }]}>
-            {user.phone || "+91 90000 00000"}
+            {user.phone || "Not provided"}
           </Text>
         </View>
       </Card>

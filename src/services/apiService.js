@@ -1,35 +1,73 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getApiBaseUrl } from "../config/api";
+import { secureStorageService } from "./secureStorageService";
 
-const TOKEN_KEY = "@chatapp_auth_token";
+let unauthorizedHandler = null;
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = handler;
+}
+
+const AUTH_EXEMPT_ENDPOINTS = new Set([
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/password",
+]);
 
 async function request(endpoint, options = {}) {
   const baseUrl = getApiBaseUrl();
   const url = `${baseUrl}${endpoint}`;
+  const isMultipart = options.body instanceof FormData;
 
   const headers = {
-    "Content-Type": "application/json",
-    ...(options.headers || {})
+    ...(isMultipart ? {} : { "Content-Type": "application/json" }),
+    ...(options.headers || {}),
   };
 
   try {
-    const token = await AsyncStorage.getItem(TOKEN_KEY);
+    const token = await secureStorageService.getToken();
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
     }
   } catch (e) {
   }
 
-  const config = {
-    ...options,
-    headers
-  };
+  const controller = new AbortController();
+  const timeoutMs = options.timeoutMs || 15000;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-  const response = await fetch(url, config);
-  const data = await response.json();
+  let response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (err.name === "AbortError") {
+      throw new Error("Request timed out. Please check your connection.");
+    }
+    throw err;
+  }
+  clearTimeout(timeoutId);
+
+  let data = {};
+  const rawText = await response.text();
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch (e) {
+      data = { error: rawText };
+    }
+  }
 
   if (!response.ok) {
-    const error = new Error(data.error || data.message || "Network request failed");
+    if (response.status === 401 && !AUTH_EXEMPT_ENDPOINTS.has(endpoint)) {
+      if (unauthorizedHandler) {
+        unauthorizedHandler();
+      }
+    }
+    const error = new Error(data.error || data.message || `Request failed (${response.status})`);
     error.status = response.status;
     error.data = data;
     throw error;
@@ -39,13 +77,15 @@ async function request(endpoint, options = {}) {
 }
 
 export const apiService = {
+  setUnauthorizedHandler,
+
   async register(userData) {
     const res = await request("/api/auth/register", {
       method: "POST",
-      body: JSON.stringify(userData)
+      body: JSON.stringify(userData),
     });
     if (res.token) {
-      await AsyncStorage.setItem(TOKEN_KEY, res.token);
+      await secureStorageService.setToken(res.token);
     }
     return res;
   },
@@ -53,10 +93,10 @@ export const apiService = {
   async login(username, password) {
     const res = await request("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password }),
     });
     if (res.token) {
-      await AsyncStorage.setItem(TOKEN_KEY, res.token);
+      await secureStorageService.setToken(res.token);
     }
     return res;
   },
@@ -70,14 +110,14 @@ export const apiService = {
       await request("/api/auth/logout", { method: "POST" });
     } catch (e) {
     } finally {
-      await AsyncStorage.removeItem(TOKEN_KEY);
+      await secureStorageService.removeToken();
     }
   },
 
   async changePassword(currentPassword, newPassword) {
     return request("/api/auth/password", {
       method: "PUT",
-      body: JSON.stringify({ currentPassword, newPassword })
+      body: JSON.stringify({ currentPassword, newPassword }),
     });
   },
 
@@ -88,14 +128,14 @@ export const apiService = {
   async updateProfile(profileData) {
     return request("/api/users/profile", {
       method: "PUT",
-      body: JSON.stringify(profileData)
+      body: JSON.stringify(profileData),
     });
   },
 
   async registerPushToken(pushToken) {
     return request("/api/users/push-token", {
       method: "POST",
-      body: JSON.stringify({ pushToken })
+      body: JSON.stringify({ pushToken }),
     });
   },
 
@@ -106,7 +146,7 @@ export const apiService = {
   async updateSettings(settings) {
     return request("/api/users/settings", {
       method: "PUT",
-      body: JSON.stringify(settings)
+      body: JSON.stringify(settings),
     });
   },
 
@@ -129,7 +169,7 @@ export const apiService = {
   async createChat(partnerId, username) {
     return request("/api/chats", {
       method: "POST",
-      body: JSON.stringify({ partnerId, username })
+      body: JSON.stringify({ partnerId, username }),
     });
   },
 
@@ -141,45 +181,50 @@ export const apiService = {
     return request(`/api/chats/${id}/messages`);
   },
 
-  async sendMessage(id, text) {
+  async sendMessage(id, payload) {
+    const body = typeof payload === "string" ? { text: payload } : payload;
     return request(`/api/chats/${id}/messages`, {
       method: "POST",
-      body: JSON.stringify({ text })
+      body: JSON.stringify(body),
+    });
+  },
+
+  async uploadMedia(fileUri, fileName, mimeType) {
+    const formData = new FormData();
+    const resolvedName = fileName || `photo_${Date.now()}.jpg`;
+    const resolvedType = mimeType || "image/jpeg";
+    formData.append("file", {
+      uri: fileUri,
+      name: resolvedName,
+      type: resolvedType,
+    });
+    return request("/api/media/upload", {
+      method: "POST",
+      body: formData,
+      timeoutMs: 30000,
     });
   },
 
   async markAsRead(id) {
     return request(`/api/chats/${id}/read`, {
-      method: "POST"
+      method: "POST",
     });
   },
 
   async updateChatMeta(id, meta) {
     return request(`/api/chats/${id}/meta`, {
       method: "PUT",
-      body: JSON.stringify(meta)
+      body: JSON.stringify(meta),
     });
   },
 
   async deleteChat(id) {
     return request(`/api/chats/${id}`, {
-      method: "DELETE"
+      method: "DELETE",
     });
   },
 
   async checkHealth() {
-    return request("/api/health");
+    return request("/api/health", { timeoutMs: 6000 });
   },
-
-  async getBlockedUsers() {
-    return request("/api/users/blocked");
-  },
-
-  async blockUser(userId) {
-    return request(`/api/users/block/${userId}`, { method: "POST" });
-  },
-
-  async unblockUser(userId) {
-    return request(`/api/users/block/${userId}`, { method: "DELETE" });
-  }
 };

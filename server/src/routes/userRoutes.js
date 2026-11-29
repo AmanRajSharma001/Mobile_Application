@@ -7,10 +7,10 @@ const router = express.Router();
 
 router.use(authenticateToken);
 
-function maskUsers(users) {
+function maskUsers(users, viewerId) {
   return users.map((u) => {
     const settings = getUserSettings(u.id);
-    const masked = applyVisibilityMask(u, settings);
+    const masked = applyVisibilityMask(u, settings, viewerId);
     return {
       ...u,
       online: masked.isOnline ? 1 : 0,
@@ -23,28 +23,28 @@ router.get("/search", (req, res) => {
   const query = String(req.query.q || "").trim().toLowerCase();
   if (!query) {
     const recent = db.prepare(`
-      SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+      SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
       FROM users
       WHERE id != ?
       AND id NOT IN (SELECT blocked_id FROM blocked_users WHERE user_id = ?)
       ORDER BY name ASC
-      LIMIT 20
+      LIMIT 30
     `).all(req.user.id, req.user.id);
-    return res.json(maskUsers(recent));
+    return res.json(maskUsers(recent, req.user.id));
   }
 
   const likePattern = `%${query}%`;
   const users = db.prepare(`
-    SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+    SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
     FROM users
     WHERE id != ?
       AND (LOWER(username) LIKE ? OR LOWER(name) LIKE ? OR phone LIKE ?)
       AND id NOT IN (SELECT blocked_id FROM blocked_users WHERE user_id = ?)
     ORDER BY name ASC
-    LIMIT 20
+    LIMIT 30
   `).all(req.user.id, likePattern, likePattern, likePattern, req.user.id);
 
-  res.json(maskUsers(users));
+  res.json(maskUsers(users, req.user.id));
 });
 
 router.get("/profile", (req, res) => {
@@ -52,13 +52,14 @@ router.get("/profile", (req, res) => {
 });
 
 router.put("/profile", (req, res) => {
-  const { name, phone, about, avatar, avatar_color } = req.body;
+  const { name, phone, about, avatar, avatar_url, avatar_color } = req.body;
 
   const current = req.user;
   const newName = name !== undefined ? String(name).trim() : current.name;
   const newPhone = phone !== undefined ? String(phone).trim() : current.phone;
   const newAbout = about !== undefined ? String(about).trim() : current.about;
   const newAvatar = avatar !== undefined ? String(avatar).trim() : current.avatar;
+  const newAvatarUrl = avatar_url !== undefined ? (avatar_url ? String(avatar_url).trim() : null) : current.avatar_url;
   const newColor = avatar_color !== undefined ? String(avatar_color).trim() : current.avatar_color;
 
   if (!newName) {
@@ -67,12 +68,12 @@ router.put("/profile", (req, res) => {
 
   db.prepare(`
     UPDATE users
-    SET name = ?, phone = ?, about = ?, avatar = ?, avatar_color = ?
+    SET name = ?, phone = ?, about = ?, avatar = ?, avatar_url = ?, avatar_color = ?
     WHERE id = ?
-  `).run(newName, newPhone, newAbout, newAvatar, newColor, req.user.id);
+  `).run(newName, newPhone, newAbout, newAvatar, newAvatarUrl, newColor, req.user.id);
 
   const updated = db.prepare(`
-    SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+    SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
     FROM users WHERE id = ?
   `).get(req.user.id);
 
@@ -156,12 +157,19 @@ router.put("/settings", (req, res) => {
     FROM user_settings WHERE user_id = ?
   `).get(req.user.id);
 
+  if (req.body.online_visibility !== undefined || req.body.last_seen_visibility !== undefined) {
+    const wsContext = req.app.get("wsContext");
+    if (wsContext) {
+      wsContext.broadcastPresence(req.user.id, Boolean(req.user.online), req.user.last_seen);
+    }
+  }
+
   res.json({ message: "Settings updated successfully", settings: updated });
 });
 
 router.get("/blocked", (req, res) => {
   const blocked = db.prepare(`
-    SELECT u.id, u.username, u.name, u.avatar, u.avatar_color, b.created_at
+    SELECT u.id, u.username, u.name, u.avatar, u.avatar_url, u.avatar_color, b.created_at
     FROM blocked_users b
     JOIN users u ON u.id = b.blocked_id
     WHERE b.user_id = ?

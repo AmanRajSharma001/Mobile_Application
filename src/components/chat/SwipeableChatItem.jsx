@@ -179,6 +179,7 @@ export const SwipeableChatItem = ({
         >
           <Avatar
             text={chat.name}
+            imageUrl={chat.avatarUrl}
             size={52}
             isOnline={isOnline}
             backgroundColor={chat.avatarColor}

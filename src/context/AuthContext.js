@@ -1,12 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { apiService } from "../services/apiService";
+import { secureStorageService } from "../services/secureStorageService";
+import { storageService } from "../services/storageService";
+import { socketService } from "../services/socketService";
 import { initServerUrl } from "../config/api";
 
 const AuthContext = createContext(null);
 
 const USER_STORAGE_KEY = "@chatapp_current_user";
-const TOKEN_KEY = "@chatapp_auth_token";
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -14,17 +16,51 @@ export function AuthProvider({ children }) {
   const [userSettings, setUserSettings] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [sessionExpiredMessage, setSessionExpiredMessage] = useState(null);
+
+  const handleSessionExpired = useCallback(async () => {
+    socketService.disconnect();
+    setUser(null);
+    setToken(null);
+    setUserSettings(null);
+    setSessionExpiredMessage("Your session has expired. Please sign in again.");
+    await secureStorageService.removeToken();
+    await AsyncStorage.removeItem(USER_STORAGE_KEY);
+  }, []);
+
+  useEffect(() => {
+    apiService.setUnauthorizedHandler(handleSessionExpired);
+    return () => {
+      apiService.setUnauthorizedHandler(null);
+    };
+  }, [handleSessionExpired]);
 
   const loadSession = useCallback(async () => {
     try {
       setIsLoading(true);
       await initServerUrl();
-      const storedToken = await AsyncStorage.getItem(TOKEN_KEY);
-      const storedUser = await AsyncStorage.getItem(USER_STORAGE_KEY);
+      const storedToken = await secureStorageService.getToken();
+      const storedUserRaw = await AsyncStorage.getItem(USER_STORAGE_KEY);
 
-      if (storedToken && storedUser) {
+      let parsedUser = null;
+      if (storedUserRaw) {
+        try {
+          parsedUser = JSON.parse(storedUserRaw);
+        } catch (parseErr) {
+          await AsyncStorage.removeItem(USER_STORAGE_KEY);
+        }
+      }
+
+      if (storedToken && parsedUser && parsedUser.id) {
         setToken(storedToken);
-        setUser(JSON.parse(storedUser));
+        setUser(parsedUser);
+        const cachedPrefs = await storageService.getPreferences(parsedUser.id);
+        if (cachedPrefs) {
+          setUserSettings(cachedPrefs);
+        }
+      } else if (!storedToken) {
+        setToken(null);
+        setUser(null);
       }
 
       if (storedToken) {
@@ -34,6 +70,7 @@ export function AuthProvider({ children }) {
             setUser(res.user);
             setUserSettings(res.settings);
             await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+            await storageService.savePreferences(res.user.id, res.settings);
           }
         } catch (netErr) {
         }
@@ -51,6 +88,7 @@ export function AuthProvider({ children }) {
 
   const login = async (username, password) => {
     setError(null);
+    setSessionExpiredMessage(null);
     try {
       const res = await apiService.login(username, password);
       setUser(res.user);
@@ -60,6 +98,7 @@ export function AuthProvider({ children }) {
         const meRes = await apiService.getMe();
         if (meRes.settings) {
           setUserSettings(meRes.settings);
+          await storageService.savePreferences(res.user.id, meRes.settings);
         }
       } catch (e) {
       }
@@ -72,6 +111,7 @@ export function AuthProvider({ children }) {
 
   const register = async (userData) => {
     setError(null);
+    setSessionExpiredMessage(null);
     try {
       const res = await apiService.register(userData);
       setUser(res.user);
@@ -89,11 +129,12 @@ export function AuthProvider({ children }) {
       await apiService.logout();
     } catch (e) {
     } finally {
+      socketService.disconnect();
       setUser(null);
       setToken(null);
       setUserSettings(null);
       await AsyncStorage.removeItem(USER_STORAGE_KEY);
-      await AsyncStorage.removeItem(TOKEN_KEY);
+      await secureStorageService.removeToken();
     }
   };
 
@@ -107,9 +148,16 @@ export function AuthProvider({ children }) {
   };
 
   const updateSettings = async (newSettings) => {
+    if (user?.id) {
+      await storageService.savePreferences(user.id, newSettings);
+      setUserSettings((prev) => ({ ...(prev || {}), ...newSettings }));
+    }
     const res = await apiService.updateSettings(newSettings);
     if (res.settings) {
       setUserSettings(res.settings);
+      if (user?.id) {
+        await storageService.savePreferences(user.id, res.settings);
+      }
     }
     return res.settings;
   };
@@ -123,12 +171,14 @@ export function AuthProvider({ children }) {
         isAuthenticated: Boolean(user && token),
         isLoading,
         error,
+        sessionExpiredMessage,
+        clearSessionExpiredMessage: () => setSessionExpiredMessage(null),
         login,
         register,
         logout,
         updateProfile,
         updateSettings,
-        refreshSession: loadSession
+        refreshSession: loadSession,
       }}
     >
       {children}

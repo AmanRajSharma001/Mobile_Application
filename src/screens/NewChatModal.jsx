@@ -67,6 +67,7 @@ export default function NewChatModal({ navigation }) {
         partnerId: targetUser.id,
         name: targetUser.name,
         avatar: targetUser.avatar,
+        avatarUrl: targetUser.avatar_url,
         avatarColor: targetUser.avatar_color,
         isOnline: Boolean(targetUser.online),
         lastSeen: targetUser.last_seen,
@@ -129,6 +130,7 @@ export default function NewChatModal({ navigation }) {
               >
                 <Avatar
                   text={item.name}
+                  imageUrl={item.avatar_url}
                   size={46}
                   isOnline={Boolean(item.online)}
                   backgroundColor={item.avatar_color}

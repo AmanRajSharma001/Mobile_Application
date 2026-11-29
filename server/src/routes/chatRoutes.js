@@ -1,7 +1,8 @@
 import express from "express";
 import { db } from "../db.js";
 import { authenticateToken } from "../middleware/auth.js";
-import { getUserSettings, applyVisibilityMask } from "../utils/privacy.js";
+import { getUserSettings, applyVisibilityMask, maskMessageForViewer } from "../utils/privacy.js";
+import { sendPushNotification } from "../services/notificationService.js";
 
 const router = express.Router();
 
@@ -9,6 +10,14 @@ router.use(authenticateToken);
 
 function formatTime(date = new Date()) {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatLastMessagePreview(lastMsg) {
+  if (!lastMsg) return "No messages yet";
+  if (lastMsg.media_type === "image") {
+    return lastMsg.text ? `📷 ${lastMsg.text}` : "📷 Photo";
+  }
+  return lastMsg.text || "No messages yet";
 }
 
 router.get("/", (req, res) => {
@@ -28,12 +37,12 @@ router.get("/", (req, res) => {
   `).all(currentUserId, currentUserId, currentUserId);
 
   const getPartnerStmt = db.prepare(`
-    SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+    SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
     FROM users WHERE id = ?
   `);
 
   const getLastMsgStmt = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, time, status, created_at
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id DESC
@@ -53,6 +62,7 @@ router.get("/", (req, res) => {
       name: "User",
       username: "user",
       avatar: "U",
+      avatar_url: null,
       online: 0,
       last_seen: "Offline"
     };
@@ -60,17 +70,19 @@ router.get("/", (req, res) => {
     const lastMsg = getLastMsgStmt.get(c.id) || null;
     const unread = getUnreadStmt.get(c.id, currentUserId)?.count || 0;
     const partnerSettings = getUserSettings(partnerId);
-    const visibility = applyVisibilityMask(partner, partnerSettings);
+    const visibility = applyVisibilityMask(partner, partnerSettings, currentUserId);
 
     return {
       id: c.id,
       partnerId,
       name: partner.name,
       avatar: partner.avatar,
+      avatarUrl: partner.avatar_url || null,
       avatarColor: partner.avatar_color,
       isOnline: visibility.isOnline,
       lastSeen: visibility.lastSeen,
-      lastMessage: lastMsg ? lastMsg.text : "No messages yet",
+      lastMessage: formatLastMessagePreview(lastMsg),
+      lastMediaType: lastMsg ? lastMsg.media_type : null,
       lastTime: lastMsg ? lastMsg.time : "",
       lastSenderId: lastMsg ? lastMsg.sender_id : null,
       lastMessageStatus: lastMsg ? lastMsg.status : null,
@@ -103,7 +115,7 @@ router.post("/", (req, res) => {
   }
 
   const partner = db.prepare(`
-    SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+    SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
     FROM users WHERE id = ?
   `).get(targetId);
 
@@ -149,21 +161,23 @@ router.post("/", (req, res) => {
     `).run(currentUserId, conv.id);
   }
 
-  const messages = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, time, status, created_at
+  const rawMessages = db.prepare(`
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id ASC
   `).all(conv.id);
 
   const partnerSettings = getUserSettings(partner.id);
-  const visibility = applyVisibilityMask(partner, partnerSettings);
+  const visibility = applyVisibilityMask(partner, partnerSettings, currentUserId);
+  const messages = rawMessages.map((msg) => maskMessageForViewer(msg, currentUserId, partnerSettings));
 
   res.status(200).json({
     id: conv.id,
     partnerId: partner.id,
     name: partner.name,
     avatar: partner.avatar,
+    avatarUrl: partner.avatar_url || null,
     avatarColor: partner.avatar_color,
     isOnline: visibility.isOnline,
     lastSeen: visibility.lastSeen,
@@ -192,25 +206,20 @@ router.get("/:id", (req, res) => {
 
   const partnerId = conv.participant1_id === currentUserId ? conv.participant2_id : conv.participant1_id;
   const partner = db.prepare(`
-    SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+    SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
     FROM users WHERE id = ?
   `).get(partnerId);
 
   const rawMessages = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, time, status, created_at
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id ASC
   `).all(convId);
 
   const partnerSettings = getUserSettings(partnerId);
-  const visibility = applyVisibilityMask(partner, partnerSettings);
-  const messages = rawMessages.map((msg) => {
-    if (!partnerSettings.read_receipts_enabled && msg.sender_id === currentUserId && msg.status === "read") {
-      return { ...msg, status: "delivered" };
-    }
-    return msg;
-  });
+  const visibility = applyVisibilityMask(partner, partnerSettings, currentUserId);
+  const messages = rawMessages.map((msg) => maskMessageForViewer(msg, currentUserId, partnerSettings));
 
   res.json({
     id: conv.id,
@@ -220,6 +229,7 @@ router.get("/:id", (req, res) => {
     partnerAbout: partner.about,
     name: partner.name,
     avatar: partner.avatar,
+    avatarUrl: partner.avatar_url || null,
     avatarColor: partner.avatar_color,
     isOnline: visibility.isOnline,
     lastSeen: visibility.lastSeen,
@@ -234,21 +244,26 @@ router.get("/:id/messages", (req, res) => {
   const currentUserId = req.user.id;
   const convId = Number(req.params.id);
 
-  const isMember = db.prepare(`
-    SELECT 1 FROM conversations
+  const conv = db.prepare(`
+    SELECT participant1_id, participant2_id FROM conversations
     WHERE id = ? AND (participant1_id = ? OR participant2_id = ?)
   `).get(convId, currentUserId, currentUserId);
 
-  if (!isMember) {
+  if (!conv) {
     return res.status(403).json({ error: "Not authorized for this conversation" });
   }
 
-  const messages = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, time, status, created_at
+  const partnerId = conv.participant1_id === currentUserId ? conv.participant2_id : conv.participant1_id;
+  const partnerSettings = getUserSettings(partnerId);
+
+  const rawMessages = db.prepare(`
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id ASC
   `).all(convId);
+
+  const messages = rawMessages.map((msg) => maskMessageForViewer(msg, currentUserId, partnerSettings));
 
   res.json(messages);
 });
@@ -256,10 +271,15 @@ router.get("/:id/messages", (req, res) => {
 router.post("/:id/messages", (req, res) => {
   const currentUserId = req.user.id;
   const convId = Number(req.params.id);
-  const { text } = req.body;
+  const { text, mediaUrl, mediaType, clientMsgId } = req.body;
 
-  if (!text || !String(text).trim()) {
-    return res.status(400).json({ error: "Message text cannot be empty" });
+  const cleanText = String(text || "").trim();
+  const cleanMediaUrl = mediaUrl ? String(mediaUrl).trim() : null;
+  const cleanMediaType = mediaType ? String(mediaType).trim() : (cleanMediaUrl ? "image" : null);
+  const cleanClientMsgId = clientMsgId ? String(clientMsgId).trim() : null;
+
+  if (!cleanText && !cleanMediaUrl) {
+    return res.status(400).json({ error: "Message text or media cannot be empty" });
   }
 
   const conv = db.prepare(`
@@ -282,15 +302,41 @@ router.post("/:id/messages", (req, res) => {
     return res.status(403).json({ error: "Message cannot be sent to this user" });
   }
 
+  if (cleanClientMsgId) {
+    const existing = db.prepare(`
+      SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+      FROM messages
+      WHERE conversation_id = ? AND sender_id = ? AND client_msg_id = ?
+    `).get(convId, currentUserId, cleanClientMsgId);
+
+    if (existing) {
+      return res.status(200).json(existing);
+    }
+  }
+
   const now = Date.now();
   const time = formatTime(new Date(now));
+  const wsContext = req.app.get("wsContext");
+  const recipientIsConnected = wsContext ? wsContext.isUserConnected(recipientId) : false;
+  const initialStatus = recipientIsConnected ? "delivered" : "sent";
 
   const insertStmt = db.prepare(`
-    INSERT INTO messages (conversation_id, sender_id, recipient_id, text, time, status, created_at)
-    VALUES (?, ?, ?, ?, ?, 'sent', ?)
+    INSERT INTO messages (conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const result = insertStmt.run(convId, currentUserId, recipientId, String(text).trim(), time, now);
+  const result = insertStmt.run(
+    convId,
+    currentUserId,
+    recipientId,
+    cleanText,
+    cleanMediaUrl,
+    cleanMediaType,
+    cleanClientMsgId,
+    time,
+    initialStatus,
+    now
+  );
   const msgId = Number(result.lastInsertRowid);
 
   db.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(now, convId);
@@ -305,11 +351,27 @@ router.post("/:id/messages", (req, res) => {
     conversation_id: convId,
     sender_id: currentUserId,
     recipient_id: recipientId,
-    text: String(text).trim(),
+    text: cleanText,
+    media_url: cleanMediaUrl,
+    media_type: cleanMediaType,
+    client_msg_id: cleanClientMsgId,
     time,
-    status: "sent",
+    status: initialStatus,
     created_at: now
   };
+
+  if (wsContext) {
+    wsContext.sendToUser(recipientId, {
+      type: "message:receive",
+      conversationId: convId,
+      message: createdMessage
+    });
+  }
+
+  const isActivelyViewing = wsContext ? wsContext.activeChats.has(`${recipientId}:${convId}`) : false;
+  if (!isActivelyViewing) {
+    sendPushNotification(recipientId, req.user, cleanText, convId, cleanMediaType);
+  }
 
   res.status(201).json(createdMessage);
 });
@@ -323,6 +385,25 @@ router.post("/:id/read", (req, res) => {
     SET status = 'read'
     WHERE conversation_id = ? AND recipient_id = ? AND status != 'read'
   `).run(convId, currentUserId);
+
+  const readerSettings = getUserSettings(currentUserId);
+  if (updateResult.changes > 0 && readerSettings.read_receipts_enabled) {
+    const wsContext = req.app.get("wsContext");
+    if (wsContext) {
+      const conv = db.prepare(`
+        SELECT participant1_id, participant2_id FROM conversations
+        WHERE id = ? AND (participant1_id = ? OR participant2_id = ?)
+      `).get(convId, currentUserId, currentUserId);
+      if (conv) {
+        const partnerId = conv.participant1_id === currentUserId ? conv.participant2_id : conv.participant1_id;
+        wsContext.sendToUser(partnerId, {
+          type: "message:read",
+          conversationId: convId,
+          readerId: currentUserId
+        });
+      }
+    }
+  }
 
   res.json({ ok: true, updatedCount: updateResult.changes });
 });

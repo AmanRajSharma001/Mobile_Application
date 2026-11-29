@@ -21,6 +21,7 @@ yarn-error.*
 /ios
 /android
 server/node_modules/
+server/uploads/
 server/chat.db
 server/chat.db-wal
 server/chat.db-shm

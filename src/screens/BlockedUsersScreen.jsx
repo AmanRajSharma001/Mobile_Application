@@ -2,21 +2,24 @@ import React, { useState, useEffect, useCallback } from "react";
 import { StyleSheet, View, Text, FlatList, Pressable, Alert } from "react-native";
 import { useTheme } from "../theme";
 import { apiService } from "../services/apiService";
-import { Avatar, IconButton, EmptyState, LoadingIndicator, ScreenContainer } from "../components/common";
+import { Avatar, IconButton, EmptyState, LoadingIndicator, ErrorBanner, ScreenContainer } from "../components/common";
 
 export default function BlockedUsersScreen({ navigation }) {
-  const { colors, spacing, fontSize, fontWeight } = useTheme();
+  const { colors, fontSize } = useTheme();
 
   const [blockedUsers, setBlockedUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   const loadBlocked = useCallback(async () => {
     try {
+      setError(null);
       setLoading(true);
       const data = await apiService.getBlockedUsers();
       setBlockedUsers(data);
     } catch (e) {
       setBlockedUsers([]);
+      setError(e.message || "Failed to load blocked contacts.");
     } finally {
       setLoading(false);
     }
@@ -39,6 +42,8 @@ export default function BlockedUsersScreen({ navigation }) {
             try {
               await apiService.unblockUser(targetUser.id);
             } catch (e) {
+              setError("Could not unblock user.");
+              loadBlocked();
             }
           },
         },
@@ -56,12 +61,16 @@ export default function BlockedUsersScreen({ navigation }) {
 
   return (
     <ScreenContainer>
-      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+      <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
         <IconButton icon="←" size={36} onPress={() => navigation.goBack()} />
         <Text style={[styles.headerTitle, { color: colors.text, fontSize: fontSize.title }]}>
           Blocked Contacts
         </Text>
       </View>
+
+      {error ? (
+        <ErrorBanner message={error} onRetry={loadBlocked} onDismiss={() => setError(null)} />
+      ) : null}
 
       <FlatList
         data={blockedUsers}
@@ -69,7 +78,7 @@ export default function BlockedUsersScreen({ navigation }) {
         contentContainerStyle={blockedUsers.length === 0 ? styles.emptyContainer : styles.listContent}
         renderItem={({ item }) => (
           <View style={[styles.userRow, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
-            <Avatar text={item.name} size={46} backgroundColor={item.avatar_color} />
+            <Avatar text={item.name} imageUrl={item.avatar_url} size={46} backgroundColor={item.avatar_color} />
             <View style={styles.userInfo}>
               <Text style={[styles.userName, { color: colors.text, fontSize: fontSize.subhead }]}>
                 {item.name}
@@ -90,7 +99,7 @@ export default function BlockedUsersScreen({ navigation }) {
           <EmptyState
             icon="🛡️"
             title="No blocked contacts"
-            description="You haven't blocked any contacts. Blocked contacts cannot call or send you messages."
+            description="You haven't blocked any contacts. Blocked contacts cannot send you messages."
           />
         }
       />

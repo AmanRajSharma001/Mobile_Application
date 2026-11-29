@@ -1,28 +1,33 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { StyleSheet, View, Text, FlatList, Pressable } from "react-native";
 import { useTheme } from "../theme";
+import { useAuth } from "../context/AuthContext";
 import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
-import { Avatar, IconButton, EmptyState, LoadingIndicator, ScreenContainer } from "../components/common";
+import { Avatar, IconButton, EmptyState, LoadingIndicator, ErrorBanner, ScreenContainer } from "../components/common";
 
 export default function ArchivedChatsScreen({ navigation }) {
-  const { colors, spacing, fontSize, fontWeight } = useTheme();
+  const { colors, fontSize } = useTheme();
+  const { user } = useAuth();
 
   const [archivedChats, setArchivedChats] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   const loadArchived = useCallback(async () => {
     try {
+      setError(null);
       setLoading(true);
       const allChats = await apiService.getChats();
       setArchivedChats(allChats.filter((c) => c.isArchived));
     } catch (e) {
-      const local = await storageService.getChats();
+      const local = user?.id ? await storageService.getCachedChats(user.id) : [];
       setArchivedChats(local.filter((c) => c.isArchived));
+      setError(e.message || "Could not refresh archived chats.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     loadArchived();
@@ -33,6 +38,8 @@ export default function ArchivedChatsScreen({ navigation }) {
     try {
       await apiService.updateChatMeta(chat.id, { is_archived: false });
     } catch (e) {
+      setError("Failed to unarchive conversation.");
+      loadArchived();
     }
   };
 
@@ -46,12 +53,16 @@ export default function ArchivedChatsScreen({ navigation }) {
 
   return (
     <ScreenContainer>
-      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+      <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
         <IconButton icon="←" size={36} onPress={() => navigation.goBack()} />
         <Text style={[styles.headerTitle, { color: colors.text, fontSize: fontSize.title }]}>
           Archived Chats
         </Text>
       </View>
+
+      {error ? (
+        <ErrorBanner message={error} onRetry={loadArchived} onDismiss={() => setError(null)} />
+      ) : null}
 
       <FlatList
         data={archivedChats}
@@ -65,6 +76,7 @@ export default function ArchivedChatsScreen({ navigation }) {
                 partnerId: item.partnerId,
                 name: item.name,
                 avatar: item.avatar,
+                avatarUrl: item.avatarUrl,
                 avatarColor: item.avatarColor,
                 isOnline: item.isOnline,
                 lastSeen: item.lastSeen,
@@ -78,7 +90,7 @@ export default function ArchivedChatsScreen({ navigation }) {
               },
             ]}
           >
-            <Avatar text={item.name} size={48} backgroundColor={item.avatarColor} />
+            <Avatar text={item.name} imageUrl={item.avatarUrl} size={48} backgroundColor={item.avatarColor} />
             <View style={styles.chatInfo}>
               <Text style={[styles.chatName, { color: colors.text, fontSize: fontSize.subhead }]}>
                 {item.name}

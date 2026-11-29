@@ -1,9 +1,9 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { useTheme } from "../theme";
 import { useAuth } from "../context/AuthContext";
-import { navigationRef } from "./navigationRef";
+import { navigationRef, flushPendingNavigation } from "./navigationRef";
 import { TabNavigator } from "./TabNavigator";
 import IndividualChatScreen from "../screens/IndividualChatScreen";
 import NewChatModal from "../screens/NewChatModal";
@@ -12,6 +12,9 @@ import RegisterScreen from "../screens/RegisterScreen";
 import ArchivedChatsScreen from "../screens/ArchivedChatsScreen";
 import BlockedUsersScreen from "../screens/BlockedUsersScreen";
 import UserProfileScreen from "../screens/UserProfileScreen";
+import EditProfileScreen from "../screens/EditProfileScreen";
+import NotificationSettingsScreen from "../screens/NotificationSettingsScreen";
+import PrivacySettingsScreen from "../screens/PrivacySettingsScreen";
 import { LoadingIndicator, ScreenContainer } from "../components/common";
 
 const Stack = createNativeStackNavigator();
@@ -19,6 +22,12 @@ const Stack = createNativeStackNavigator();
 export const AppNavigator = () => {
   const { isDarkMode, colors } = useTheme();
   const { isAuthenticated, isLoading } = useAuth();
+
+  useEffect(() => {
+    if (isAuthenticated && !isLoading) {
+      flushPendingNavigation();
+    }
+  }, [isAuthenticated, isLoading]);
 
   const navigationTheme = {
     ...(isDarkMode ? DarkTheme : DefaultTheme),
@@ -41,7 +50,15 @@ export const AppNavigator = () => {
   }
 
   return (
-    <NavigationContainer theme={navigationTheme} ref={navigationRef}>
+    <NavigationContainer
+      theme={navigationTheme}
+      ref={navigationRef}
+      onReady={() => {
+        if (isAuthenticated) {
+          flushPendingNavigation();
+        }
+      }}
+    >
       <Stack.Navigator
         screenOptions={{
           headerStyle: {
@@ -116,16 +133,24 @@ export const AppNavigator = () => {
               }}
             />
             <Stack.Screen
-              name="Login"
-              component={LoginScreen}
-              options={{ headerShown: false }}
+              name="EditProfile"
+              component={EditProfileScreen}
+              options={{
+                headerShown: false,
+              }}
             />
             <Stack.Screen
-              name="Register"
-              component={RegisterScreen}
+              name="NotificationSettings"
+              component={NotificationSettingsScreen}
               options={{
-                title: "Create Account",
-                headerShown: true,
+                headerShown: false,
+              }}
+            />
+            <Stack.Screen
+              name="PrivacySettings"
+              component={PrivacySettingsScreen}
+              options={{
+                headerShown: false,
               }}
             />
           </>

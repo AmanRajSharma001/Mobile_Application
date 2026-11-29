@@ -7,9 +7,12 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.amanr001.chatapp"
     },
     "android": {
+      "package": "com.amanr001.chatapp",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#2563eb",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -17,8 +20,14 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO",
         "RECEIVE_BOOT_COMPLETED",
-        "VIBRATE"
+        "VIBRATE",
+        "POST_NOTIFICATIONS"
       ]
     },
     "plugins": [
@@ -26,12 +35,26 @@
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
-          "color": "#1f7aec"
+          "color": "#1f7aec",
+          "sounds": []
         }
-      ]
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "ChatApp needs access to your photos to share images in conversations.",
+          "cameraPermission": "ChatApp needs camera access to take photos and share them in conversations."
+        }
+      ],
+      "expo-secure-store"
     ],
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "placeholder-configure-with-eas-build-configure"
+      }
     }
   }
 }

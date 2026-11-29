@@ -9,13 +9,16 @@ class SocketService {
     this.isConnected = false;
     this.reconnectTimer = null;
     this.reconnectAttempts = 0;
-    this.maxReconnectAttempts = 10;
+    this.maxReconnectAttempts = 12;
     this.manualClose = false;
+    this.currentActiveChatId = null;
   }
 
   connect(token, userId) {
     if (token) this.token = token;
     if (userId) this.userId = userId;
+
+    if (!this.token && !this.userId) return;
 
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
@@ -32,6 +35,9 @@ class SocketService {
       this.ws.onopen = () => {
         this.isConnected = true;
         this.reconnectAttempts = 0;
+        if (this.currentActiveChatId) {
+          this.setActiveChat(this.currentActiveChatId);
+        }
         this.emit("connection:change", { isConnected: true });
       };
 
@@ -61,6 +67,18 @@ class SocketService {
     }
   }
 
+  reconnectNow() {
+    if (this.manualClose) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
+    if (!this.isConnected && (this.token || this.userId)) {
+      this.connect(this.token, this.userId);
+    }
+  }
+
   scheduleReconnect() {
     if (this.reconnectTimer) return;
     if (this.reconnectAttempts >= this.maxReconnectAttempts) return;
@@ -78,6 +96,7 @@ class SocketService {
 
   disconnect() {
     this.manualClose = true;
+    this.currentActiveChatId = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -87,6 +106,7 @@ class SocketService {
       this.ws = null;
     }
     this.isConnected = false;
+    this.emit("connection:change", { isConnected: false });
   }
 
   send(data) {
@@ -97,47 +117,53 @@ class SocketService {
     return false;
   }
 
-  sendMessage(conversationId, text, clientMsgId) {
+  sendMessage(conversationId, text, clientMsgId, mediaUrl = null, mediaType = null) {
     return this.send({
       type: "message:send",
       conversationId,
-      text,
-      clientMsgId: clientMsgId || String(Date.now())
+      text: text || "",
+      mediaUrl,
+      mediaType,
+      clientMsgId: clientMsgId || String(Date.now()),
     });
   }
 
   sendTypingStart(conversationId) {
     return this.send({
       type: "typing:start",
-      conversationId
+      conversationId,
     });
   }
 
   sendTypingStop(conversationId) {
     return this.send({
       type: "typing:stop",
-      conversationId
+      conversationId,
     });
   }
 
   sendMarkAsRead(conversationId) {
     return this.send({
       type: "message:read",
-      conversationId
+      conversationId,
     });
   }
 
   setActiveChat(conversationId) {
+    this.currentActiveChatId = conversationId;
     return this.send({
       type: "chat:active",
-      conversationId
+      conversationId,
     });
   }
 
-  clearActiveChat(conversationId) {
+  clearActiveChat(conversationId, keepTracking = false) {
+    if (!keepTracking) {
+      this.currentActiveChatId = null;
+    }
     return this.send({
       type: "chat:inactive",
-      conversationId
+      conversationId,
     });
   }
 

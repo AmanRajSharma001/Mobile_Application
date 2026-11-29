@@ -2,12 +2,31 @@ import { db } from "../db.js";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 
-export async function sendPushNotification(recipientId, senderUser, text, conversationId) {
+function resolveAndroidChannelId(soundEnabled, vibrationEnabled) {
+  if (soundEnabled && vibrationEnabled) return "chat-messages";
+  if (!soundEnabled && vibrationEnabled) return "chat-messages-silent";
+  if (soundEnabled && !vibrationEnabled) return "chat-messages-quiet";
+  return "chat-messages-muted";
+}
+
+function formatNotificationBody(text, mediaType, previewEnabled) {
+  if (!previewEnabled) {
+    return "New message received";
+  }
+  const cleanText = String(text || "").trim();
+  if (mediaType === "image") {
+    return cleanText ? `📷 ${cleanText}` : "📷 Sent a photo";
+  }
+  return cleanText || "New message received";
+}
+
+export async function sendPushNotification(recipientId, senderUser, text, conversationId, mediaType = null) {
   try {
     const recipient = db.prepare(`
       SELECT u.id, u.name, u.push_token,
              COALESCE(s.notifications_enabled, 1) AS notifications_enabled,
              COALESCE(s.sound_enabled, 1) AS sound_enabled,
+             COALESCE(s.vibration_enabled, 1) AS vibration_enabled,
              COALESCE(s.preview_enabled, 1) AS preview_enabled
       FROM users u
       LEFT JOIN user_settings s ON s.user_id = u.id
@@ -36,11 +55,14 @@ export async function sendPushNotification(recipientId, senderUser, text, conver
       return { sent: false, reason: "Invalid push token format" };
     }
 
-    const bodyPreview = recipient.preview_enabled ? text : "New message received";
+    const soundEnabled = Boolean(recipient.sound_enabled);
+    const vibrationEnabled = Boolean(recipient.vibration_enabled);
+    const bodyPreview = formatNotificationBody(text, mediaType, Boolean(recipient.preview_enabled));
+    const channelId = resolveAndroidChannelId(soundEnabled, vibrationEnabled);
 
     const payload = {
       to: token,
-      sound: recipient.sound_enabled ? "default" : null,
+      sound: soundEnabled ? "default" : null,
       title: senderUser.name,
       body: bodyPreview,
       data: {
@@ -48,7 +70,7 @@ export async function sendPushNotification(recipientId, senderUser, text, conver
         senderId: senderUser.id,
         senderName: senderUser.name
       },
-      channelId: "chat-messages",
+      channelId,
       priority: "high"
     };
 

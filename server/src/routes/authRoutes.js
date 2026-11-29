@@ -54,7 +54,7 @@ router.post("/register", (req, res) => {
   `).run(userId);
 
   const user = db.prepare(`
-    SELECT id, username, name, phone, about, avatar, avatar_color, online, last_seen
+    SELECT id, username, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen
     FROM users WHERE id = ?
   `).get(userId);
 
@@ -76,7 +76,7 @@ router.post("/login", (req, res) => {
 
   const cleanUsername = String(username).trim().toLowerCase();
   const user = db.prepare(`
-    SELECT id, username, password_hash, name, phone, about, avatar, avatar_color, online, last_seen, push_token
+    SELECT id, username, password_hash, name, phone, about, avatar, avatar_url, avatar_color, online, last_seen, push_token
     FROM users WHERE username = ?
   `).get(cleanUsername);
 

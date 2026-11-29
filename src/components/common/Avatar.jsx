@@ -1,6 +1,7 @@
-import React from "react";
-import { StyleSheet, View, Text } from "react-native";
+import React, { useState } from "react";
+import { StyleSheet, View, Text, Image } from "react-native";
 import { useTheme } from "../../theme";
+import { resolveMediaUrl } from "../../config/api";
 
 const AVATAR_COLORS = [
   "#1f7aec",
@@ -24,12 +25,14 @@ const getColorForText = (str = "") => {
 
 export const Avatar = ({
   text = "",
+  imageUrl = null,
   size = 46,
   backgroundColor,
   isOnline,
   style,
 }) => {
   const { colors } = useTheme();
+  const [imageError, setImageError] = useState(false);
 
   const initials = text
     ? text
@@ -42,6 +45,8 @@ export const Avatar = ({
     : "?";
 
   const resolvedBg = backgroundColor || getColorForText(text);
+  const resolvedImageUri = resolveMediaUrl(imageUrl);
+  const showImage = Boolean(resolvedImageUri && !imageError);
   const fontSize = Math.round(size * 0.4);
   const badgeSize = Math.max(10, Math.round(size * 0.28));
 
@@ -55,10 +60,20 @@ export const Avatar = ({
             height: size,
             borderRadius: size / 2,
             backgroundColor: resolvedBg,
+            overflow: "hidden",
           },
         ]}
       >
-        <Text style={[styles.text, { fontSize }]}>{initials}</Text>
+        {showImage ? (
+          <Image
+            source={{ uri: resolvedImageUri }}
+            style={{ width: size, height: size, borderRadius: size / 2 }}
+            resizeMode="cover"
+            onError={() => setImageError(true)}
+          />
+        ) : (
+          <Text style={[styles.text, { fontSize }]}>{initials}</Text>
+        )}
       </View>
       {isOnline !== undefined && (
         <View

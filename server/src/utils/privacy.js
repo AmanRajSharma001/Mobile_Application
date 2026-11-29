@@ -19,17 +19,45 @@ export function getUserSettings(userId) {
   };
 }
 
-export function applyVisibilityMask(partner, settings) {
-  const showLastSeen = settings.last_seen_visibility !== "nobody";
+export function hasConversationBetween(userAId, userBId) {
+  if (!userAId || !userBId) return false;
+  const p1 = Math.min(Number(userAId), Number(userBId));
+  const p2 = Math.max(Number(userAId), Number(userBId));
+  const row = db.prepare(`
+    SELECT 1 FROM conversations
+    WHERE participant1_id = ? AND participant2_id = ?
+  `).get(p1, p2);
+  return Boolean(row);
+}
+
+export function applyVisibilityMask(partner, settings, viewerId = null) {
+  let showLastSeen = true;
+  if (settings.last_seen_visibility === "nobody") {
+    showLastSeen = false;
+  } else if (settings.last_seen_visibility === "contacts") {
+    showLastSeen = viewerId ? hasConversationBetween(partner.id, viewerId) : false;
+  }
+
   const showOnline = Boolean(settings.online_visibility) && showLastSeen;
   const isOnline = showOnline ? Boolean(partner.online) : false;
   let lastSeen = partner.last_seen || "Offline";
 
   if (!showLastSeen) {
     lastSeen = "Last seen hidden";
-  } else if (!showOnline && isOnline === false && lastSeen === "Online") {
+  } else if (!showOnline && !isOnline && lastSeen === "Online") {
     lastSeen = "Recently";
   }
 
   return { isOnline, lastSeen };
+}
+
+export function maskMessageForViewer(msg, viewerId, partnerSettings) {
+  if (
+    !partnerSettings.read_receipts_enabled &&
+    Number(msg.sender_id) === Number(viewerId) &&
+    msg.status === "read"
+  ) {
+    return { ...msg, status: "delivered" };
+  }
+  return msg;
 }

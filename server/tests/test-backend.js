@@ -6,22 +6,26 @@ import { seedInitialData } from "../src/db.js";
 import authRoutes from "../src/routes/authRoutes.js";
 import userRoutes from "../src/routes/userRoutes.js";
 import chatRoutes from "../src/routes/chatRoutes.js";
+import mediaRoutes, { UPLOADS_DIR } from "../src/routes/mediaRoutes.js";
 import { createWebSocketServer } from "../src/websocket.js";
 
 seedInitialData();
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "15mb" }));
+app.use("/uploads", express.static(UPLOADS_DIR));
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/chats", chatRoutes);
+app.use("/api/media", mediaRoutes);
 
 const server = http.createServer(app);
-createWebSocketServer(server);
+const wsContext = createWebSocketServer(server);
+app.set("wsContext", wsContext);
 
 function waitForSocketMessage(ws, predicate, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
@@ -55,6 +59,12 @@ server.listen(0, "127.0.0.1", async () => {
     const healthData = await healthRes.json();
     if (healthData.status !== "ok") throw new Error("Health check failed");
     console.log("PASS: Health check verified");
+
+    const badAuthRes = await fetch(`${baseUrl}/api/chats`, {
+      headers: { Authorization: "Bearer invalid.jwt.token" }
+    });
+    if (badAuthRes.status !== 401) throw new Error("Expected 401 for invalid token");
+    console.log("PASS: Expired/invalid JWT returns 401");
 
     const amanLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: "POST",
@@ -128,6 +138,27 @@ server.listen(0, "127.0.0.1", async () => {
     if (!pushRes.ok) throw new Error("Push token registration failed");
     console.log("PASS: Push token registration verified");
 
+    const tinyPngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64"
+    );
+    const form = new FormData();
+    form.append("file", new Blob([tinyPngBytes], { type: "image/png" }), "pixel.png");
+
+    const uploadRes = await fetch(`${baseUrl}/api/media/upload`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${amanData.token}` },
+      body: form
+    });
+    const uploadData = await uploadRes.json();
+    if (uploadRes.status !== 201 || !uploadData.mediaUrl) {
+      throw new Error("Media upload failed");
+    }
+
+    const staticCheck = await fetch(`${baseUrl}${uploadData.mediaUrl}`);
+    if (!staticCheck.ok) throw new Error("Uploaded media not accessible via static URL");
+    console.log("PASS: Multipart media upload and static serving verified");
+
     const chatCreateRes = await fetch(`${baseUrl}/api/chats`, {
       method: "POST",
       headers: amanHeaders,
@@ -154,9 +185,10 @@ server.listen(0, "127.0.0.1", async () => {
     await typingPromise;
     console.log("PASS: Real-time typing indicator verified");
 
+    const clientId = `e2e-msg-${Date.now()}`;
     const ackPromise = waitForSocketMessage(
       wsAman,
-      (m) => m.type === "message:ack" && m.clientMsgId === "e2e-msg-1"
+      (m) => m.type === "message:ack" && m.clientMsgId === clientId
     );
     const receivePromise = waitForSocketMessage(
       wsPriya,
@@ -166,14 +198,50 @@ server.listen(0, "127.0.0.1", async () => {
       type: "message:send",
       conversationId: conv.id,
       text: "Hello Priya E2E",
-      clientMsgId: "e2e-msg-1"
+      clientMsgId: clientId
     }));
 
     const [ackMsg, recvMsg] = await Promise.all([ackPromise, receivePromise]);
     if (ackMsg.message.status !== "delivered" || recvMsg.message.id !== ackMsg.message.id) {
       throw new Error("Real-time delivery status mismatch");
     }
-    console.log("PASS: Real-time two-device messaging and delivery ack verified");
+
+    const dupAckPromise = waitForSocketMessage(
+      wsAman,
+      (m) => m.type === "message:ack" && m.clientMsgId === clientId
+    );
+    wsAman.send(JSON.stringify({
+      type: "message:send",
+      conversationId: conv.id,
+      text: "Hello Priya E2E",
+      clientMsgId: clientId
+    }));
+    const dupAck = await dupAckPromise;
+    if (dupAck.message.id !== ackMsg.message.id) {
+      throw new Error("Duplicate message prevention failed");
+    }
+    console.log("PASS: Real-time messaging, delivery ack, and duplicate prevention verified");
+
+    const mediaReceivePromise = waitForSocketMessage(
+      wsPriya,
+      (m) => m.type === "message:receive" && m.message.media_url === uploadData.mediaUrl
+    );
+    const restMediaRes = await fetch(`${baseUrl}/api/chats/${conv.id}/messages`, {
+      method: "POST",
+      headers: amanHeaders,
+      body: JSON.stringify({
+        text: "Check out this photo",
+        mediaUrl: uploadData.mediaUrl,
+        mediaType: "image",
+        clientMsgId: `media-${Date.now()}`
+      })
+    });
+    const restMediaData = await restMediaRes.json();
+    const mediaRecv = await mediaReceivePromise;
+    if (restMediaRes.status !== 201 || mediaRecv.message.id !== restMediaData.id) {
+      throw new Error("REST media message + WebSocket broadcast failed");
+    }
+    console.log("PASS: Media message persistence and real-time broadcast verified");
 
     const readPromise = waitForSocketMessage(
       wsAman,
@@ -196,7 +264,7 @@ server.listen(0, "127.0.0.1", async () => {
       type: "message:send",
       conversationId: conv.id,
       text: "Privacy receipt test",
-      clientMsgId: "e2e-msg-2"
+      clientMsgId: `e2e-priv-${Date.now()}`
     }));
     await msg2Receive;
     wsPriya.send(JSON.stringify({ type: "message:read", conversationId: conv.id }));
