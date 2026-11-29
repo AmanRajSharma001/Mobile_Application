@@ -14,6 +14,7 @@ import { useAuth } from "../context/AuthContext";
 import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
 import { notificationService } from "../services/notificationService";
+import { socketService } from "../services/socketService";
 import { getApiBaseUrl, setCustomServerUrl } from "../config/api";
 import {
   ScreenContainer,
@@ -28,7 +29,7 @@ import {
 
 export default function SettingsScreen({ navigation }) {
   const { colors, fontSize, isDarkMode, toggleTheme } = useTheme();
-  const { user, updateSettings, logout } = useAuth();
+  const { user, token, updateSettings, logout } = useAuth();
 
   const [serverUrl, setServerUrl] = useState(getApiBaseUrl());
   const [serverModalVisible, setServerModalVisible] = useState(false);
@@ -63,8 +64,22 @@ export default function SettingsScreen({ navigation }) {
     const clean = await setCustomServerUrl(editServerText);
     setServerUrl(clean);
     setServerModalVisible(false);
-    setServerStatus("unknown");
-    Alert.alert("Server Updated", `Backend target set to:\n${clean}`);
+    setServerStatus("checking");
+    socketService.disconnect();
+    if (token || user?.id) {
+      socketService.connect(token, user?.id);
+    }
+    try {
+      await apiService.checkHealth();
+      setServerStatus("connected");
+      Alert.alert("Server Connected", `Backend URL updated and verified:\n${clean}`);
+    } catch (e) {
+      setServerStatus("error");
+      Alert.alert(
+        "Server Updated (Unreachable)",
+        `Backend target set to:\n${clean}\n\nCould not reach /api/health yet.`
+      );
+    }
   };
 
   const handleTestServerConnection = async () => {

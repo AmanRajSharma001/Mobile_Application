@@ -10,7 +10,6 @@ import {
 } from "react-native";
 import { useTheme } from "../theme";
 import { apiService } from "../services/apiService";
-import { storageService } from "../services/storageService";
 import {
   Avatar,
   SearchBar,
@@ -20,7 +19,7 @@ import {
 } from "../components/common";
 
 export default function NewChatModal({ navigation }) {
-  const { colors, spacing, fontSize, fontWeight } = useTheme();
+  const { colors, fontSize, fontWeight } = useTheme();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [users, setUsers] = useState([]);
@@ -34,15 +33,8 @@ export default function NewChatModal({ navigation }) {
       const data = await apiService.searchUsers(query);
       setUsers(data);
     } catch (err) {
-      try {
-        const contacts = await storageService.getContacts();
-        const filtered = contacts.filter((c) =>
-          !query.trim() || c.name.toLowerCase().includes(query.toLowerCase().trim())
-        );
-        setUsers(filtered);
-      } catch (e) {
-        setError("Failed to discover users.");
-      }
+      setUsers([]);
+      setError(err.message || "Unable to load users. Check your backend connection.");
     } finally {
       setLoading(false);
     }
@@ -73,19 +65,7 @@ export default function NewChatModal({ navigation }) {
         lastSeen: targetUser.last_seen,
       });
     } catch (err) {
-      try {
-        const chat = await storageService.createChat({
-          name: targetUser.name,
-        });
-        navigation.goBack();
-        navigation.navigate("IndividualChat", {
-          chatId: chat.id,
-          name: chat.name,
-          avatar: chat.avatar,
-        });
-      } catch (fallbackErr) {
-        setError(err.message || "Failed to start conversation.");
-      }
+      setError(err.message || "Failed to start conversation on server.");
     } finally {
       setStartingChatId(null);
     }
@@ -104,7 +84,13 @@ export default function NewChatModal({ navigation }) {
         />
       </View>
 
-      {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
+      {error ? (
+        <ErrorBanner
+          message={error}
+          onRetry={() => fetchUsers(searchQuery)}
+          onDismiss={() => setError(null)}
+        />
+      ) : null}
 
       {loading ? (
         <LoadingIndicator message="Finding users..." />

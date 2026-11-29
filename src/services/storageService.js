@@ -98,6 +98,26 @@ export const storageService = {
     }
   },
 
+  async getCachedStatuses(userId) {
+    if (!userId) return [];
+    try {
+      const raw = await AsyncStorage.getItem(`${STATUSES_KEY}_${userId}`);
+      return safeParse(raw, [], Array.isArray);
+    } catch (e) {
+      return [];
+    }
+  },
+
+  async saveCachedStatuses(userId, statuses) {
+    if (!userId || !Array.isArray(statuses)) return false;
+    try {
+      await AsyncStorage.setItem(`${STATUSES_KEY}_${userId}`, JSON.stringify(statuses));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  },
+
   async getDraft(chatId) {
     if (!chatId) return "";
     try {
@@ -368,6 +388,7 @@ export const storageService = {
       await AsyncStorage.removeItem(DRAFTS_KEY);
       if (userId) {
         await AsyncStorage.removeItem(`${CHATS_KEY}_${userId}`);
+        await AsyncStorage.removeItem(`${STATUSES_KEY}_${userId}`);
         await AsyncStorage.removeItem(`${LAST_CONVERSATION_KEY}_${userId}`);
         await AsyncStorage.removeItem(`${PREFERENCES_KEY}_${userId}`);
       }

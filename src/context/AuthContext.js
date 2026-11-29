@@ -116,7 +116,19 @@ export function AuthProvider({ children }) {
       const res = await apiService.register(userData);
       setUser(res.user);
       setToken(res.token);
+      const defaultSettings = {
+        dark_mode: 0,
+        notifications_enabled: 1,
+        sound_enabled: 1,
+        vibration_enabled: 1,
+        preview_enabled: 1,
+        last_seen_visibility: "everyone",
+        online_visibility: 1,
+        read_receipts_enabled: 1,
+      };
+      setUserSettings(defaultSettings);
       await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+      await storageService.savePreferences(res.user.id, defaultSettings);
       return res.user;
     } catch (err) {
       setError(err.message);

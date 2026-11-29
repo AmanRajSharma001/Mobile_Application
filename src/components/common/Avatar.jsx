@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { StyleSheet, View, Text, Image } from "react-native";
 import { useTheme } from "../../theme";
 import { resolveMediaUrl } from "../../config/api";
@@ -47,6 +47,10 @@ export const Avatar = ({
   const resolvedBg = backgroundColor || getColorForText(text);
   const resolvedImageUri = resolveMediaUrl(imageUrl);
   const showImage = Boolean(resolvedImageUri && !imageError);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [resolvedImageUri]);
   const fontSize = Math.round(size * 0.4);
   const badgeSize = Math.max(10, Math.round(size * 0.28));
 

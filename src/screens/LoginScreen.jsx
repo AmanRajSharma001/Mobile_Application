@@ -1,8 +1,10 @@
-import React, { useState } from "react";
-import { StyleSheet, View, Text, Pressable, ScrollView, Modal, Alert } from "react-native";
+import React, { useState, useEffect, useCallback } from "react";
+import { StyleSheet, View, Text, Pressable, ScrollView, Modal, Alert, Platform } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import * as Device from "expo-device";
 import { useTheme } from "../theme";
 import { useAuth } from "../context/AuthContext";
+import { apiService } from "../services/apiService";
 import { getApiBaseUrl, setCustomServerUrl } from "../config/api";
 import { Input, Button, ErrorBanner, Card, IconButton } from "../components/common";
 
@@ -16,6 +18,29 @@ export default function LoginScreen({ navigation }) {
   const [error, setError] = useState(null);
   const [serverModalVisible, setServerModalVisible] = useState(false);
   const [serverInput, setServerInput] = useState(getApiBaseUrl());
+  const [activeServer, setActiveServer] = useState(getApiBaseUrl());
+  const [serverStatus, setServerStatus] = useState("checking");
+  const [testingModalServer, setTestingModalServer] = useState(false);
+
+  const checkServerConnection = useCallback(async () => {
+    setActiveServer(getApiBaseUrl());
+    setServerStatus("checking");
+    try {
+      await apiService.checkHealth();
+      setServerStatus("connected");
+      return true;
+    } catch (e) {
+      setServerStatus("unreachable");
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    checkServerConnection();
+  }, [checkServerConnection]);
+
+  const isPhysicalUsingEmulatorHost =
+    Platform.OS === "android" && Device.isDevice && activeServer.includes("10.0.2.2");
 
   const handleLogin = async (userToLogin, passToLogin) => {
     const u = userToLogin || username;
@@ -32,7 +57,14 @@ export default function LoginScreen({ navigation }) {
       clearSessionExpiredMessage();
       await login(u.trim(), p);
     } catch (err) {
-      setError(err.message || "Failed to sign in. Please verify your credentials.");
+      const msg = err.message || "Failed to sign in. Please verify your credentials.";
+      if (isPhysicalUsingEmulatorHost) {
+        setError(
+          `Cannot reach ${activeServer} from a physical phone. Tap "Configure Server" below and enter your computer's LAN IP (e.g. http://192.168.1.x:3001) or public backend URL.`
+        );
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -47,8 +79,37 @@ export default function LoginScreen({ navigation }) {
   const handleApplyServer = async () => {
     const clean = await setCustomServerUrl(serverInput);
     setServerInput(clean);
+    setActiveServer(clean);
     setServerModalVisible(false);
-    Alert.alert("Server Updated", `Backend URL set to:\n${clean}`);
+    const ok = await checkServerConnection();
+    if (ok) {
+      Alert.alert("Connected", `Successfully connected to backend:\n${clean}`);
+    } else {
+      Alert.alert(
+        "Server Saved (Unreachable)",
+        `Saved URL:\n${clean}\n\nMake sure the backend server is running and reachable on this network.`
+      );
+    }
+  };
+
+  const handleTestModalServer = async () => {
+    try {
+      setTestingModalServer(true);
+      const clean = await setCustomServerUrl(serverInput);
+      setServerInput(clean);
+      setActiveServer(clean);
+      await apiService.checkHealth();
+      setServerStatus("connected");
+      Alert.alert("Connection Successful", `Backend responded at:\n${clean}`);
+    } catch (e) {
+      setServerStatus("unreachable");
+      Alert.alert(
+        "Connection Failed",
+        `Could not reach ${serverInput}.\n\nCheck that the Node server is running on port 3001 and both devices are on the same Wi-Fi (or use your deployed HTTPS URL).`
+      );
+    } finally {
+      setTestingModalServer(false);
+    }
   };
 
   const activeError = error || sessionExpiredMessage;
@@ -67,6 +128,53 @@ export default function LoginScreen({ navigation }) {
             Sign in to continue real-time messaging
           </Text>
         </View>
+
+        <Pressable
+          onPress={() => {
+            setServerInput(getApiBaseUrl());
+            setServerModalVisible(true);
+          }}
+          style={[
+            styles.serverStatusPill,
+            {
+              backgroundColor:
+                serverStatus === "connected"
+                  ? "#dcfce7"
+                  : serverStatus === "checking"
+                  ? "#fef3c7"
+                  : "#fee2e2",
+              borderColor:
+                serverStatus === "connected"
+                  ? "#16a34a"
+                  : serverStatus === "checking"
+                  ? "#d97706"
+                  : "#dc2626",
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.serverStatusText,
+              {
+                color:
+                  serverStatus === "connected"
+                    ? "#166534"
+                    : serverStatus === "checking"
+                    ? "#92400e"
+                    : "#991b1b",
+              },
+            ]}
+            numberOfLines={2}
+          >
+            {serverStatus === "connected"
+              ? `● Backend Connected: ${activeServer}`
+              : serverStatus === "checking"
+              ? `● Checking Backend: ${activeServer}...`
+              : isPhysicalUsingEmulatorHost
+              ? `● Tap to set LAN IP / Backend URL (10.0.2.2 is emulator-only)`
+              : `● Backend Unreachable (${activeServer}) · Tap to configure`}
+          </Text>
+        </Pressable>
 
         {activeError ? (
           <ErrorBanner
@@ -135,17 +243,24 @@ export default function LoginScreen({ navigation }) {
             </Pressable>
           </View>
 
-          <Pressable
-            onPress={() => {
-              setServerInput(getApiBaseUrl());
-              setServerModalVisible(true);
-            }}
-            style={styles.serverLink}
-          >
-            <Text style={[styles.serverLinkText, { color: colors.textSecondary }]}>
-              Server: {getApiBaseUrl()} (Configure)
-            </Text>
-          </Pressable>
+          <View style={styles.serverActionsRow}>
+            <Pressable
+              onPress={() => {
+                setServerInput(getApiBaseUrl());
+                setServerModalVisible(true);
+              }}
+              style={styles.serverLink}
+            >
+              <Text style={[styles.serverLinkText, { color: colors.primary }]}>
+                Configure Server URL
+              </Text>
+            </Pressable>
+            <Pressable onPress={checkServerConnection} style={styles.serverLink}>
+              <Text style={[styles.serverLinkText, { color: colors.textSecondary }]}>
+                Re-check Connection
+              </Text>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
 
@@ -163,12 +278,24 @@ export default function LoginScreen({ navigation }) {
               </Text>
               <IconButton icon="✕" size={32} onPress={() => setServerModalVisible(false)} />
             </View>
+            <Text style={[styles.modalHint, { color: colors.textSecondary }]}>
+              Physical phone: enter your computer's LAN IP (e.g. http://192.168.1.5:3001) or HTTPS backend URL. Android emulator uses http://10.0.2.2:3001.
+            </Text>
             <Input
               label="Server URL"
               value={serverInput}
               onChangeText={setServerInput}
               autoCapitalize="none"
-              placeholder="https://your-backend.example.com"
+              placeholder="http://192.168.1.x:3001"
+            />
+            <Button
+              title="Test Connection"
+              variant="outline"
+              size="sm"
+              loading={testingModalServer}
+              onPress={handleTestModalServer}
+              fullWidth
+              style={styles.testBtn}
             />
             <View style={styles.modalFooter}>
               <Button
@@ -202,7 +329,7 @@ const styles = StyleSheet.create({
   },
   header: {
     alignItems: "center",
-    marginBottom: 28,
+    marginBottom: 18,
   },
   logoCircle: {
     width: 68,
@@ -223,6 +350,19 @@ const styles = StyleSheet.create({
     marginTop: 6,
     textAlign: "center",
   },
+  serverStatusPill: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 14,
+    alignItems: "center",
+  },
+  serverStatusText: {
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
+  },
   errorBanner: {
     marginBottom: 16,
   },
@@ -239,7 +379,7 @@ const styles = StyleSheet.create({
     marginTop: 18,
   },
   quickSection: {
-    marginTop: 28,
+    marginTop: 24,
     alignItems: "center",
   },
   quickTitle: {
@@ -262,12 +402,17 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
   },
+  serverActionsRow: {
+    flexDirection: "row",
+    gap: 18,
+    marginTop: 16,
+  },
   serverLink: {
-    marginTop: 18,
     paddingVertical: 6,
   },
   serverLinkText: {
     fontSize: 12,
+    fontWeight: "600",
     textDecorationLine: "underline",
   },
   modalOverlay: {
@@ -283,15 +428,23 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 12,
+    marginBottom: 8,
   },
   modalTitle: {
     fontWeight: "700",
   },
+  modalHint: {
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 12,
+  },
+  testBtn: {
+    marginTop: 10,
+  },
   modalFooter: {
     flexDirection: "row",
     gap: 12,
-    marginTop: 16,
+    marginTop: 14,
   },
   footerBtn: {
     flex: 1,

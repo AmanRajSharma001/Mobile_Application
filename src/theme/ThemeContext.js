@@ -3,10 +3,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { lightColors, darkColors } from "./colors";
 import { spacing, borderRadius } from "./spacing";
 import { fontSize, fontWeight } from "./typography";
+import { useAuth } from "../context/AuthContext";
 
 const ThemeContext = createContext();
 
 export const ThemeProvider = ({ children }) => {
+  const { userSettings } = useAuth();
   const [isDarkMode, setIsDarkMode] = useState(false);
 
   useEffect(() => {
@@ -21,6 +23,14 @@ export const ThemeProvider = ({ children }) => {
     };
     loadTheme();
   }, []);
+
+  useEffect(() => {
+    if (userSettings && userSettings.dark_mode !== undefined) {
+      const remoteDark = Boolean(userSettings.dark_mode);
+      setIsDarkMode(remoteDark);
+      AsyncStorage.setItem("app_theme", remoteDark ? "dark" : "light").catch(() => {});
+    }
+  }, [userSettings?.dark_mode]);
 
   const toggleTheme = async () => {
     try {

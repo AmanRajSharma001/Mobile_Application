@@ -12,13 +12,18 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTheme } from "../theme";
+import { useAuth } from "../context/AuthContext";
+import { apiService } from "../services/apiService";
 import { storageService } from "../services/storageService";
+import { socketService } from "../services/socketService";
 import {
   ScreenContainer,
   Avatar,
   IconButton,
   Button,
   LoadingIndicator,
+  ErrorBanner,
+  EmptyState,
 } from "../components/common";
 
 const STATUS_COLORS = [
@@ -31,11 +36,14 @@ const STATUS_COLORS = [
 ];
 
 export default function StatusScreen({ navigation }) {
-  const { colors, spacing, fontSize, fontWeight } = useTheme();
+  const { colors, fontSize } = useTheme();
+  const { user } = useAuth();
 
   const [statuses, setStatuses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [posting, setPosting] = useState(false);
+  const [error, setError] = useState(null);
 
   const [viewingStatus, setViewingStatus] = useState(null);
   const [createModalVisible, setCreateModalVisible] = useState(false);
@@ -45,19 +53,43 @@ export default function StatusScreen({ navigation }) {
 
   const loadStatuses = useCallback(async () => {
     try {
-      const data = await storageService.getStatuses();
-      setStatuses(data);
+      setError(null);
+      const remote = await apiService.getStatuses();
+      setStatuses(remote);
+      if (user?.id) {
+        await storageService.saveCachedStatuses(user.id, remote);
+      }
     } catch (e) {
+      const cached = user?.id ? await storageService.getCachedStatuses(user.id) : [];
+      setStatuses(cached);
+      setError(
+        cached.length > 0
+          ? "Offline mode: showing cached status updates."
+          : e.message || "Failed to load status updates from server."
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     loadStatuses();
     const unsubscribe = navigation.addListener("focus", loadStatuses);
-    return unsubscribe;
+    const unsubSocket = socketService.on("status:new", (data) => {
+      if (data?.status) {
+        setStatuses((prev) => {
+          if (prev.some((s) => Number(s.id) === Number(data.status.id))) {
+            return prev;
+          }
+          return [data.status, ...prev];
+        });
+      }
+    });
+    return () => {
+      unsubscribe();
+      unsubSocket();
+    };
   }, [navigation, loadStatuses]);
 
   const onRefresh = () => {
@@ -71,22 +103,66 @@ export default function StatusScreen({ navigation }) {
       return;
     }
 
-    const newStatus = {
-      userName: "Aman Sharma",
-      avatar: "AS",
-      content: statusText.trim(),
-      bgColor: selectedColor,
-    };
-
-    const updated = await storageService.addStatus(newStatus);
-    if (updated) {
-      setStatuses(updated);
+    try {
+      setPosting(true);
+      setFormError("");
+      const created = await apiService.createStatus(statusText.trim(), selectedColor);
+      setStatuses((prev) => {
+        const next = [created, ...prev.filter((s) => Number(s.id) !== Number(created.id))];
+        if (user?.id) {
+          storageService.saveCachedStatuses(user.id, next);
+        }
+        return next;
+      });
       setCreateModalVisible(false);
       setStatusText("");
-      setFormError("");
-      Alert.alert("Success", "Your status has been updated.");
+    } catch (e) {
+      setFormError(e.message || "Could not post status update.");
+    } finally {
+      setPosting(false);
     }
   };
+
+  const handleDeleteStatus = async (statusItem) => {
+    Alert.alert("Delete Status", "Remove this status update?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await apiService.deleteStatus(statusItem.id);
+            setViewingStatus(null);
+            setStatuses((prev) => prev.filter((s) => Number(s.id) !== Number(statusItem.id)));
+          } catch (e) {
+            Alert.alert("Error", e.message || "Could not delete status.");
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleReplyToStatus = async (statusItem) => {
+    if (!statusItem?.userId) return;
+    try {
+      const conv = await apiService.createChat(statusItem.userId, statusItem.username);
+      setViewingStatus(null);
+      navigation.navigate("IndividualChat", {
+        chatId: conv.id,
+        partnerId: statusItem.userId,
+        name: statusItem.userName,
+        avatar: statusItem.avatar,
+        avatarUrl: statusItem.avatarUrl,
+        avatarColor: statusItem.avatarColor,
+        isOnline: conv.isOnline,
+        lastSeen: conv.lastSeen,
+      });
+    } catch (e) {
+      Alert.alert("Error", e.message || "Could not open conversation.");
+    }
+  };
+
+  const myLatestStatus = statuses.find((s) => Number(s.userId) === Number(user?.id));
 
   if (loading) {
     return (
@@ -110,7 +186,7 @@ export default function StatusScreen({ navigation }) {
               Status
             </Text>
             <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
-              Recent stories from your network
+              Live updates from connected contacts
             </Text>
           </View>
           <IconButton
@@ -122,8 +198,22 @@ export default function StatusScreen({ navigation }) {
         </View>
       </View>
 
+      {error ? (
+        <ErrorBanner
+          message={error}
+          onRetry={loadStatuses}
+          onDismiss={() => setError(null)}
+        />
+      ) : null}
+
       <Pressable
-        onPress={() => setCreateModalVisible(true)}
+        onPress={() => {
+          if (myLatestStatus) {
+            setViewingStatus(myLatestStatus);
+          } else {
+            setCreateModalVisible(true);
+          }
+        }}
         style={[
           styles.myStatusCard,
           {
@@ -133,7 +223,12 @@ export default function StatusScreen({ navigation }) {
         ]}
       >
         <View style={styles.myStatusAvatarWrapper}>
-          <Avatar text="Aman Sharma" size={54} backgroundColor="#1f7aec" />
+          <Avatar
+            text={user?.name || "Me"}
+            imageUrl={user?.avatar_url}
+            size={54}
+            backgroundColor={user?.avatar_color || "#1f7aec"}
+          />
           <View style={[styles.addBadge, { backgroundColor: colors.primary, borderColor: colors.surface }]}>
             <Text style={styles.addBadgeText}>+</Text>
           </View>
@@ -146,17 +241,25 @@ export default function StatusScreen({ navigation }) {
               { color: colors.text, fontSize: fontSize.subhead },
             ]}
           >
-            My Status
+            {user?.name || "My Status"}
           </Text>
           <Text
             style={[
               styles.myStatusSubtitle,
               { color: colors.textSecondary, fontSize: fontSize.small },
             ]}
+            numberOfLines={1}
           >
-            Tap to add a new story update
+            {myLatestStatus ? myLatestStatus.content : "Tap to post a new status update"}
           </Text>
         </View>
+
+        <Pressable
+          onPress={() => setCreateModalVisible(true)}
+          style={[styles.postBtn, { backgroundColor: colors.primaryLight }]}
+        >
+          <Text style={[styles.postBtnText, { color: colors.primary }]}>New</Text>
+        </Pressable>
       </Pressable>
 
       <View style={styles.sectionTitleWrapper}>
@@ -166,7 +269,7 @@ export default function StatusScreen({ navigation }) {
             { color: colors.textSecondary, fontSize: fontSize.small },
           ]}
         >
-          RECENT UPDATES
+          RECENT UPDATES ({statuses.length})
         </Text>
       </View>
 
@@ -197,7 +300,12 @@ export default function StatusScreen({ navigation }) {
                 { borderColor: item.bgColor || colors.primary },
               ]}
             >
-              <Avatar text={item.userName} size={48} />
+              <Avatar
+                text={item.userName}
+                imageUrl={item.avatarUrl}
+                size={48}
+                backgroundColor={item.avatarColor}
+              />
             </View>
 
             <View style={styles.statusContent}>
@@ -207,7 +315,7 @@ export default function StatusScreen({ navigation }) {
                   { color: colors.text, fontSize: fontSize.subhead },
                 ]}
               >
-                {item.userName}
+                {Number(item.userId) === Number(user?.id) ? `${item.userName} (You)` : item.userName}
               </Text>
               <Text
                 style={[
@@ -231,7 +339,18 @@ export default function StatusScreen({ navigation }) {
             <Text style={[styles.viewIcon, { color: colors.textSecondary }]}>👁️</Text>
           </Pressable>
         )}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={
+          statuses.length === 0 ? styles.emptyContainer : styles.listContent
+        }
+        ListEmptyComponent={
+          <EmptyState
+            icon="⭕"
+            title="No status updates yet"
+            description="Post a status update to share what you are working on with other users."
+            actionLabel="Post Status"
+            onAction={() => setCreateModalVisible(true)}
+          />
+        }
       />
 
       <Modal
@@ -249,7 +368,12 @@ export default function StatusScreen({ navigation }) {
           >
             <View style={styles.storyHeader}>
               <View style={styles.storyAuthor}>
-                <Avatar text={viewingStatus.userName} size={42} />
+                <Avatar
+                  text={viewingStatus.userName}
+                  imageUrl={viewingStatus.avatarUrl}
+                  size={42}
+                  backgroundColor={viewingStatus.avatarColor}
+                />
                 <View style={styles.storyAuthorText}>
                   <Text style={styles.storyAuthorName}>
                     {viewingStatus.userName}
@@ -273,21 +397,23 @@ export default function StatusScreen({ navigation }) {
             </View>
 
             <View style={styles.storyFooter}>
-              <Button
-                title="Reply in Chat"
-                variant="outline"
-                onPress={() => {
-                  const targetName = viewingStatus.userName;
-                  setViewingStatus(null);
-                  navigation.navigate("IndividualChat", {
-                    chatId: viewingStatus.id,
-                    name: targetName,
-                    avatar: viewingStatus.avatar,
-                  });
-                }}
-                style={styles.replyBtn}
-                textStyle={{ color: "#ffffff" }}
-              />
+              {Number(viewingStatus.userId) === Number(user?.id) ? (
+                <Button
+                  title="Delete My Status"
+                  variant="outline"
+                  onPress={() => handleDeleteStatus(viewingStatus)}
+                  style={styles.replyBtn}
+                  textStyle={{ color: "#ffffff" }}
+                />
+              ) : (
+                <Button
+                  title="Reply in Chat"
+                  variant="outline"
+                  onPress={() => handleReplyToStatus(viewingStatus)}
+                  style={styles.replyBtn}
+                  textStyle={{ color: "#ffffff" }}
+                />
+              )}
             </View>
           </SafeAreaView>
         )}
@@ -378,6 +504,7 @@ export default function StatusScreen({ navigation }) {
               <Button
                 title="Post Status"
                 variant="primary"
+                loading={posting}
                 onPress={handleCreateStatus}
                 style={styles.footerBtn}
               />
@@ -440,12 +567,22 @@ const styles = StyleSheet.create({
   myStatusInfo: {
     marginLeft: 14,
     flex: 1,
+    marginRight: 8,
   },
   myStatusTitle: {
     fontWeight: "700",
   },
   myStatusSubtitle: {
     marginTop: 2,
+  },
+  postBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  postBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
   },
   sectionTitleWrapper: {
     paddingHorizontal: 20,
@@ -487,6 +624,10 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: 20,
+  },
+  emptyContainer: {
+    flexGrow: 1,
+    justifyContent: "center",
   },
   storyContainer: {
     flex: 1,

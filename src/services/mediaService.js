@@ -1,6 +1,18 @@
 import { Alert, Linking } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 
+function normalizeMimeType(mimeType, fileName = "") {
+  if (mimeType && mimeType.includes("/")) {
+    return mimeType;
+  }
+  const lower = String(fileName || "").toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".heic") || lower.endsWith(".heif")) return "image/heic";
+  return "image/jpeg";
+}
+
 function promptWithRationale(title, message) {
   return new Promise((resolve) => {
     Alert.alert(title, message, [
@@ -103,12 +115,13 @@ export const mediaService = {
       }
 
       const asset = result.assets[0];
+      const resolvedName = asset.fileName || `gallery_${Date.now()}.jpg`;
       return {
         status: "picked",
         asset: {
           uri: asset.uri,
-          fileName: asset.fileName || `gallery_${Date.now()}.jpg`,
-          mimeType: asset.mimeType || "image/jpeg",
+          fileName: resolvedName,
+          mimeType: normalizeMimeType(asset.mimeType, resolvedName),
           width: asset.width,
           height: asset.height,
         },
@@ -138,12 +151,13 @@ export const mediaService = {
       }
 
       const asset = result.assets[0];
+      const resolvedName = asset.fileName || `camera_${Date.now()}.jpg`;
       return {
         status: "picked",
         asset: {
           uri: asset.uri,
-          fileName: asset.fileName || `camera_${Date.now()}.jpg`,
-          mimeType: asset.mimeType || "image/jpeg",
+          fileName: resolvedName,
+          mimeType: normalizeMimeType(asset.mimeType, resolvedName),
           width: asset.width,
           height: asset.height,
         },

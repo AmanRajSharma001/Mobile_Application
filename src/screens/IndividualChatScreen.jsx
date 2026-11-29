@@ -121,10 +121,16 @@ export default function IndividualChatScreen({ route, navigation }) {
             partnerId: remoteChat.partnerId,
             name: remoteChat.name,
             avatar: remoteChat.avatar,
+            avatarUrl: remoteChat.avatarUrl,
             avatarColor: remoteChat.avatarColor,
           });
         }
-        apiService.markAsRead(chatId).catch(() => {});
+        apiService
+          .markAsRead(chatId)
+          .then(() => {
+            socketService.emit("local:unread-sync", {});
+          })
+          .catch(() => {});
       }
     } catch (netErr) {
       let cached = [];
@@ -146,6 +152,13 @@ export default function IndividualChatScreen({ route, navigation }) {
     setMessages([]);
     setChat(null);
     setLoading(true);
+    if (user?.id) {
+      storageService.getCachedMessages(user.id, chatId).then((cached) => {
+        if (cached.length > 0) {
+          setMessages((prev) => (prev.length > 0 ? prev : cached));
+        }
+      });
+    }
     storageService.getDraft(chatId).then((draft) => {
       setInputText(draft);
     });
@@ -302,6 +315,18 @@ export default function IndividualChatScreen({ route, navigation }) {
       }
     };
 
+    const handleReactionEvent = (data) => {
+      if (Number(data.conversationId) === Number(chatId) && data.messageId) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            Number(m.id) === Number(data.messageId)
+              ? { ...m, reaction: data.reaction || null }
+              : m
+          )
+        );
+      }
+    };
+
     const handleConnectionChange = (data) => {
       const connected = Boolean(data?.isConnected);
       setIsSocketConnected(connected);
@@ -329,6 +354,7 @@ export default function IndividualChatScreen({ route, navigation }) {
     const unsubTyping = socketService.on("typing", handleTypingEvent);
     const unsubPresence = socketService.on("presence", handlePresenceEvent);
     const unsubRead = socketService.on("message:read", handleReadEvent);
+    const unsubReaction = socketService.on("message:reaction", handleReactionEvent);
     const unsubConn = socketService.on("connection:change", handleConnectionChange);
     const unsubFg = socketService.on("app:foreground", handleForeground);
     const unsubNet = socketService.on("network:change", handleNetworkChange);
@@ -340,6 +366,7 @@ export default function IndividualChatScreen({ route, navigation }) {
       unsubTyping();
       unsubPresence();
       unsubRead();
+      unsubReaction();
       unsubConn();
       unsubFg();
       unsubNet();
@@ -582,13 +609,26 @@ export default function IndividualChatScreen({ route, navigation }) {
 
   const handleAddReaction = (emoji) => {
     if (!selectedMessageId) return;
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === selectedMessageId
-          ? { ...m, reaction: m.reaction === emoji ? null : emoji }
-          : m
-      )
-    );
+    const targetMsg = messages.find((m) => m.id === selectedMessageId);
+    const nextReaction = targetMsg?.reaction === emoji ? null : emoji;
+    setMessages((prev) => {
+      const next = prev.map((m) =>
+        m.id === selectedMessageId ? { ...m, reaction: nextReaction } : m
+      );
+      if (user?.id) {
+        storageService.saveCachedMessages(user.id, chatId, next);
+      }
+      return next;
+    });
+    if (typeof selectedMessageId === "number") {
+      socketService.send({
+        type: "message:reaction",
+        conversationId: chatId,
+        messageId: selectedMessageId,
+        reaction: nextReaction,
+      });
+      apiService.updateMessageReaction(chatId, selectedMessageId, nextReaction).catch(() => {});
+    }
     setSelectedMessageId(null);
   };
 

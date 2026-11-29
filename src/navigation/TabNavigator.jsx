@@ -15,12 +15,12 @@ const Tab = createBottomTabNavigator();
 
 export const TabNavigator = () => {
   const { colors, fontSize } = useTheme();
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
 
   const updateUnread = useCallback(async () => {
     try {
-      if (isAuthenticated) {
+      if (isAuthenticated && user?.id) {
         try {
           const remoteChats = await apiService.getChats();
           const total = remoteChats.reduce(
@@ -30,30 +30,40 @@ export const TabNavigator = () => {
           setUnreadCount(total);
           return;
         } catch (netErr) {
+          const cached = await storageService.getCachedChats(user.id);
+          const total = cached.reduce(
+            (acc, c) => acc + (Number(c.unreadCount) || 0),
+            0
+          );
+          setUnreadCount(total);
+          return;
         }
       }
-      const localChats = await storageService.getChats();
-      const total = localChats.reduce(
-        (acc, c) => acc + (Number(c.unreadCount) || 0),
-        0
-      );
-      setUnreadCount(total);
+      setUnreadCount(0);
     } catch (e) {
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
     updateUnread();
     const unsubReceive = socketService.on("message:receive", () => {
-      setUnreadCount((prev) => prev + 1);
+      updateUnread();
     });
     const unsubRead = socketService.on("message:read", () => {
       updateUnread();
+    });
+    const unsubSync = socketService.on("local:unread-sync", (data) => {
+      if (typeof data?.unreadCount === "number") {
+        setUnreadCount(data.unreadCount);
+      } else {
+        updateUnread();
+      }
     });
 
     return () => {
       unsubReceive();
       unsubRead();
+      unsubSync();
     };
   }, [updateUnread]);
 

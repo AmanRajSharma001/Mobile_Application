@@ -224,6 +224,30 @@ export const apiService = {
     });
   },
 
+  async updateMessageReaction(chatId, messageId, reaction) {
+    return request(`/api/chats/${chatId}/messages/${messageId}/reaction`, {
+      method: "PUT",
+      body: JSON.stringify({ reaction }),
+    });
+  },
+
+  async getStatuses() {
+    return request("/api/statuses");
+  },
+
+  async createStatus(content, bgColor) {
+    return request("/api/statuses", {
+      method: "POST",
+      body: JSON.stringify({ content, bgColor }),
+    });
+  },
+
+  async deleteStatus(statusId) {
+    return request(`/api/statuses/${statusId}`, {
+      method: "DELETE",
+    });
+  },
+
   async checkHealth() {
     return request("/api/health", { timeoutMs: 6000 });
   },

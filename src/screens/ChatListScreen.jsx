@@ -35,9 +35,10 @@ function formatIncomingPreview(message) {
 
 export default function ChatListScreen({ navigation }) {
   const { colors, fontSize, isDarkMode, toggleTheme } = useTheme();
-  const { user, token, isAuthenticated } = useAuth();
+  const { user, token, isAuthenticated, updateSettings } = useAuth();
 
   const [chats, setChats] = useState([]);
+  const [lastConversation, setLastConversation] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("all");
   const [loading, setLoading] = useState(true);
@@ -52,11 +53,21 @@ export default function ChatListScreen({ navigation }) {
   const loadChats = useCallback(async () => {
     try {
       setError(null);
+      if (user?.id) {
+        storageService.getLastConversation(user.id).then((saved) => {
+          setLastConversation(saved);
+        });
+      }
       if (isAuthenticated && user?.id) {
         try {
           const remoteData = await apiService.getChats();
           setChats(remoteData);
           await storageService.saveCachedChats(user.id, remoteData);
+          const totalUnread = remoteData.reduce(
+            (acc, c) => acc + (Number(c.unreadCount) || 0),
+            0
+          );
+          socketService.emit("local:unread-sync", { unreadCount: totalUnread });
           return;
         } catch (netErr) {
           const cached = await storageService.getCachedChats(user.id);
@@ -69,8 +80,7 @@ export default function ChatListScreen({ navigation }) {
           return;
         }
       }
-      const localData = await storageService.getChats();
-      setChats(localData);
+      setChats([]);
     } catch (err) {
       setError("Failed to load conversations. Please try again.");
     } finally {
@@ -156,10 +166,13 @@ export default function ChatListScreen({ navigation }) {
     };
 
     const handleRead = (data) => {
-      const { conversationId } = data;
+      const { conversationId, readerId } = data;
       setChats((prev) =>
         prev.map((c) => {
           if (Number(c.id) === Number(conversationId)) {
+            if (readerId && Number(readerId) !== Number(user?.id)) {
+              return { ...c, lastMessageStatus: "read" };
+            }
             return { ...c, unreadCount: 0 };
           }
           return c;
@@ -319,7 +332,11 @@ export default function ChatListScreen({ navigation }) {
         <View style={styles.headerActions}>
           <IconButton
             icon={isDarkMode ? "☀️" : "🌙"}
-            onPress={toggleTheme}
+            onPress={async () => {
+              const nextDark = !isDarkMode;
+              await toggleTheme();
+              updateSettings({ dark_mode: nextDark ? 1 : 0 }).catch(() => {});
+            }}
             size={38}
             style={styles.headerIcon}
           />
@@ -390,20 +407,48 @@ export default function ChatListScreen({ navigation }) {
             },
           ]}
         >
-          <Text
-            style={[
-              styles.filterText,
-              {
-                color:
-                  activeFilter === "unread" ? "#ffffff" : colors.textSecondary,
-                fontWeight: activeFilter === "unread" ? "700" : "500",
-              },
-            ]}
-          >
-            Unread ({unreadTotal})
-          </Text>
-        </Pressable>
-      </View>
+            <Text
+              style={[
+                styles.filterText,
+                {
+                  color:
+                    activeFilter === "unread" ? "#ffffff" : colors.textSecondary,
+                  fontWeight: activeFilter === "unread" ? "700" : "500",
+                },
+              ]}
+            >
+              Unread ({unreadTotal})
+            </Text>
+          </Pressable>
+
+          {lastConversation?.chatId &&
+          chats.some((c) => Number(c.id) === Number(lastConversation.chatId)) ? (
+            <Pressable
+              onPress={() =>
+                navigation.navigate("IndividualChat", {
+                  chatId: lastConversation.chatId,
+                  partnerId: lastConversation.partnerId,
+                  name: lastConversation.name,
+                  avatar: lastConversation.avatar,
+                  avatarUrl: lastConversation.avatarUrl,
+                  avatarColor: lastConversation.avatarColor,
+                })
+              }
+              style={[
+                styles.filterChip,
+                {
+                  backgroundColor: colors.primaryLight,
+                  marginLeft: "auto",
+                  marginRight: 0,
+                },
+              ]}
+            >
+              <Text style={[styles.filterText, { color: colors.primary, fontWeight: "700" }]}>
+                Resume: {lastConversation.name?.split(" ")[0]} ➔
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
     </View>
   );
 
