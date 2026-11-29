@@ -4,14 +4,6 @@ A full-featured real-time chat application built with **React Native + Expo** (f
 
 ---
 
-## Project Repository
-
-- **Student:** Aman Raj Sharma
-- **GitHub:** [AmanRajSharma001/Mobile_Application](https://github.com/AmanRajSharma001/Mobile_Application)
-- **Reference Repo:** [onlyaditya/Mobile_app_dev](https://github.com/onlyaditya/Mobile_app_dev)
-
----
-
 ## Tech Stack
 
 | Layer | Technology |
@@ -397,13 +389,3 @@ The build is queued on EAS cloud servers. Download the `.apk` from the EAS dashb
 | Privacy controls | last_seen (everyone/contacts/nobody), online, read receipts |
 | Block/unblock | Prevents messages; hides from search |
 | Archive / Pin / Mute | Per-conversation meta via REST |
-
----
-
-## Development Timeline
-
-| Day | Focus |
-|---|---|
-| Day 1 | Project setup, authentication, navigation, chat list, individual chat screen, WebSocket foundation |
-| Day 2 | Privacy controls, settings screens, contacts/search, archived chats, blocked users, push notifications, read receipts |
-| Day 3 | Media sharing (camera + gallery), SecureStore migration, NetInfo awareness, EditProfile, NotificationSettings, PrivacySettings screens, 4-channel Android notifications, duplicate prevention, backend media upload, full E2E test suite |
