@@ -182,6 +182,36 @@ export function createWebSocketServer(httpServer) {
         return;
       }
 
+      if (type === "message:reaction") {
+        const convId = Number(data.conversationId);
+        const messageId = Number(data.messageId);
+        const reaction = data.reaction ? String(data.reaction).trim() : null;
+        if (!convId || !messageId) return;
+
+        const conv = db.prepare(`
+          SELECT participant1_id, participant2_id FROM conversations
+          WHERE id = ? AND (participant1_id = ? OR participant2_id = ?)
+        `).get(convId, userId, userId);
+        if (!conv) return;
+
+        const res = db.prepare("UPDATE messages SET reaction = ? WHERE id = ? AND conversation_id = ?").run(
+          reaction,
+          messageId,
+          convId
+        );
+        if (res.changes > 0) {
+          const partnerId = conv.participant1_id === userId ? conv.participant2_id : conv.participant1_id;
+          sendToUser(partnerId, {
+            type: "message:reaction",
+            conversationId: convId,
+            messageId,
+            reaction,
+            userId,
+          });
+        }
+        return;
+      }
+
       if (type === "message:send") {
         const convId = Number(data.conversationId);
         const text = String(data.text || "").trim();
@@ -242,7 +272,7 @@ export function createWebSocketServer(httpServer) {
 
         if (clientMsgId) {
           const existing = db.prepare(`
-            SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+            SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, reaction, time, status, created_at
             FROM messages
             WHERE conversation_id = ? AND sender_id = ? AND client_msg_id = ?
           `).get(convId, userId, clientMsgId);
@@ -296,6 +326,7 @@ export function createWebSocketServer(httpServer) {
           media_url: mediaUrl,
           media_type: mediaType,
           client_msg_id: clientMsgId,
+          reaction: null,
           time,
           status: initialStatus,
           created_at: now

@@ -160,7 +160,8 @@ router.put("/settings", (req, res) => {
   if (req.body.online_visibility !== undefined || req.body.last_seen_visibility !== undefined) {
     const wsContext = req.app.get("wsContext");
     if (wsContext) {
-      wsContext.broadcastPresence(req.user.id, Boolean(req.user.online), req.user.last_seen);
+      const liveOnline = wsContext.isUserConnected(req.user.id) || Boolean(req.user.online);
+      wsContext.broadcastPresence(req.user.id, liveOnline, liveOnline ? "Online" : req.user.last_seen);
     }
   }
 

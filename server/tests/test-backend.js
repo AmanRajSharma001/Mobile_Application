@@ -7,6 +7,7 @@ import authRoutes from "../src/routes/authRoutes.js";
 import userRoutes from "../src/routes/userRoutes.js";
 import chatRoutes from "../src/routes/chatRoutes.js";
 import mediaRoutes, { UPLOADS_DIR } from "../src/routes/mediaRoutes.js";
+import statusRoutes from "../src/routes/statusRoutes.js";
 import { createWebSocketServer } from "../src/websocket.js";
 
 seedInitialData();
@@ -22,6 +23,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/chats", chatRoutes);
 app.use("/api/media", mediaRoutes);
+app.use("/api/statuses", statusRoutes);
 
 const server = http.createServer(app);
 const wsContext = createWebSocketServer(server);
@@ -320,6 +322,50 @@ server.listen(0, "127.0.0.1", async () => {
       headers: amanHeaders
     });
     console.log("PASS: User block/unblock and message prevention verified");
+
+    const reactionPromise = waitForSocketMessage(
+      wsPriya,
+      (m) => m.type === "message:reaction" && m.messageId === ackMsg.message.id && m.reaction === "🔥"
+    );
+    const reactRes = await fetch(`${baseUrl}/api/chats/${conv.id}/messages/${ackMsg.message.id}/reaction`, {
+      method: "PUT",
+      headers: amanHeaders,
+      body: JSON.stringify({ reaction: "🔥" })
+    });
+    if (!reactRes.ok) throw new Error("Reaction update API failed");
+    await reactionPromise;
+    const chatAfterReact = await (await fetch(`${baseUrl}/api/chats/${conv.id}`, { headers: amanHeaders })).json();
+    const reactedMsg = chatAfterReact.messages.find((m) => m.id === ackMsg.message.id);
+    if (!reactedMsg || reactedMsg.reaction !== "🔥") {
+      throw new Error("Message reaction did not persist in database");
+    }
+    console.log("PASS: Message reaction persistence and real-time broadcast verified");
+
+    const statusBroadcastPromise = waitForSocketMessage(
+      wsPriya,
+      (m) => m.type === "status:new" && m.status?.content === "E2E live status test"
+    );
+    const statusCreateRes = await fetch(`${baseUrl}/api/statuses`, {
+      method: "POST",
+      headers: amanHeaders,
+      body: JSON.stringify({ content: "E2E live status test", bgColor: "#10b981" })
+    });
+    const createdStatus = await statusCreateRes.json();
+    if (statusCreateRes.status !== 201 || !createdStatus.id) {
+      throw new Error("Status creation failed");
+    }
+    await statusBroadcastPromise;
+
+    const statusListRes = await fetch(`${baseUrl}/api/statuses`, { headers: priyaHeaders });
+    const statusList = await statusListRes.json();
+    if (!statusList.some((s) => s.id === createdStatus.id)) {
+      throw new Error("Status not returned from database query");
+    }
+    await fetch(`${baseUrl}/api/statuses/${createdStatus.id}`, {
+      method: "DELETE",
+      headers: amanHeaders
+    });
+    console.log("PASS: Status CRUD, DB persistence, and real-time broadcast verified");
 
     wsAman.close();
     wsPriya.close();

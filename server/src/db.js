@@ -79,9 +79,18 @@ db.exec(`
     PRIMARY KEY (user_id, blocked_id)
   );
 
+  CREATE TABLE IF NOT EXISTS statuses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    bg_color TEXT DEFAULT '#1f7aec',
+    created_at INTEGER NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
   CREATE INDEX IF NOT EXISTS idx_conversations_p1 ON conversations(participant1_id);
   CREATE INDEX IF NOT EXISTS idx_conversations_p2 ON conversations(participant2_id);
+  CREATE INDEX IF NOT EXISTS idx_statuses_created ON statuses(created_at DESC);
 `);
 
 function ensureColumn(tableName, columnName, definition) {
@@ -96,6 +105,7 @@ ensureColumn("users", "avatar_url", "TEXT");
 ensureColumn("messages", "media_url", "TEXT");
 ensureColumn("messages", "media_type", "TEXT");
 ensureColumn("messages", "client_msg_id", "TEXT");
+ensureColumn("messages", "reaction", "TEXT");
 
 db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_msg
@@ -103,9 +113,37 @@ db.exec(`
   WHERE client_msg_id IS NOT NULL;
 `);
 
+export function seedInitialStatuses() {
+  const statusCount = db.prepare("SELECT COUNT(*) AS total FROM statuses").get();
+  if (statusCount && statusCount.total > 0) {
+    return;
+  }
+
+  const samples = [
+    { username: "priya", content: "Just tested real-time messaging & push alerts!", bg_color: "#1f7aec", offsetMs: 15 * 60000 },
+    { username: "rahul", content: "Working on mobile architecture & WebSockets ✨", bg_color: "#8b5cf6", offsetMs: 42 * 60000 },
+    { username: "sneha", content: "Coffee + Sprint demo prep ☕📱", bg_color: "#10b981", offsetMs: 120 * 60000 },
+  ];
+
+  const getUser = db.prepare("SELECT id FROM users WHERE username = ?");
+  const insertStatus = db.prepare(`
+    INSERT INTO statuses (user_id, content, bg_color, created_at)
+    VALUES (?, ?, ?, ?)
+  `);
+  const now = Date.now();
+
+  for (const s of samples) {
+    const userRow = getUser.get(s.username);
+    if (userRow) {
+      insertStatus.run(userRow.id, s.content, s.bg_color, now - s.offsetMs);
+    }
+  }
+}
+
 export function seedInitialData() {
   const countRow = db.prepare("SELECT COUNT(*) AS total FROM users").get();
   if (countRow && countRow.total > 0) {
+    seedInitialStatuses();
     return;
   }
 
@@ -256,4 +294,6 @@ export function seedInitialData() {
       msgTime += 60000;
     }
   }
+
+  seedInitialStatuses();
 }

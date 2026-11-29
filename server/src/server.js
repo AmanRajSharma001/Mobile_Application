@@ -7,6 +7,7 @@ import authRoutes from "./routes/authRoutes.js";
 import userRoutes from "./routes/userRoutes.js";
 import chatRoutes from "./routes/chatRoutes.js";
 import mediaRoutes, { UPLOADS_DIR } from "./routes/mediaRoutes.js";
+import statusRoutes from "./routes/statusRoutes.js";
 import { createWebSocketServer } from "./websocket.js";
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -30,6 +31,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/chats", chatRoutes);
 app.use("/api/media", mediaRoutes);
+app.use("/api/statuses", statusRoutes);
 
 app.use((err, _req, res, _next) => {
   res.status(err.status || 500).json({ error: err.message || "Internal server error" });

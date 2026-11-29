@@ -42,7 +42,7 @@ router.get("/", (req, res) => {
   `);
 
   const getLastMsgStmt = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, reaction, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id DESC
@@ -162,7 +162,7 @@ router.post("/", (req, res) => {
   }
 
   const rawMessages = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, reaction, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id ASC
@@ -211,7 +211,7 @@ router.get("/:id", (req, res) => {
   `).get(partnerId);
 
   const rawMessages = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, reaction, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id ASC
@@ -257,7 +257,7 @@ router.get("/:id/messages", (req, res) => {
   const partnerSettings = getUserSettings(partnerId);
 
   const rawMessages = db.prepare(`
-    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+    SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, reaction, time, status, created_at
     FROM messages
     WHERE conversation_id = ?
     ORDER BY id ASC
@@ -304,7 +304,7 @@ router.post("/:id/messages", (req, res) => {
 
   if (cleanClientMsgId) {
     const existing = db.prepare(`
-      SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, time, status, created_at
+      SELECT id, conversation_id, sender_id, recipient_id, text, media_url, media_type, client_msg_id, reaction, time, status, created_at
       FROM messages
       WHERE conversation_id = ? AND sender_id = ? AND client_msg_id = ?
     `).get(convId, currentUserId, cleanClientMsgId);
@@ -355,6 +355,7 @@ router.post("/:id/messages", (req, res) => {
     media_url: cleanMediaUrl,
     media_type: cleanMediaType,
     client_msg_id: cleanClientMsgId,
+    reaction: null,
     time,
     status: initialStatus,
     created_at: now
@@ -406,6 +407,46 @@ router.post("/:id/read", (req, res) => {
   }
 
   res.json({ ok: true, updatedCount: updateResult.changes });
+});
+
+router.put("/:id/messages/:messageId/reaction", (req, res) => {
+  const currentUserId = req.user.id;
+  const convId = Number(req.params.id);
+  const messageId = Number(req.params.messageId);
+  const reaction = req.body?.reaction ? String(req.body.reaction).trim() : null;
+
+  const conv = db.prepare(`
+    SELECT participant1_id, participant2_id FROM conversations
+    WHERE id = ? AND (participant1_id = ? OR participant2_id = ?)
+  `).get(convId, currentUserId, currentUserId);
+
+  if (!conv) {
+    return res.status(404).json({ error: "Conversation not found or unauthorized" });
+  }
+
+  const msg = db.prepare(`
+    SELECT id FROM messages WHERE id = ? AND conversation_id = ?
+  `).get(messageId, convId);
+
+  if (!msg) {
+    return res.status(404).json({ error: "Message not found" });
+  }
+
+  db.prepare("UPDATE messages SET reaction = ? WHERE id = ?").run(reaction, messageId);
+
+  const partnerId = conv.participant1_id === currentUserId ? conv.participant2_id : conv.participant1_id;
+  const wsContext = req.app.get("wsContext");
+  if (wsContext) {
+    wsContext.sendToUser(partnerId, {
+      type: "message:reaction",
+      conversationId: convId,
+      messageId,
+      reaction,
+      userId: currentUserId,
+    });
+  }
+
+  res.json({ conversationId: convId, messageId, reaction });
 });
 
 router.put("/:id/meta", (req, res) => {
