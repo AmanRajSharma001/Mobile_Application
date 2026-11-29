@@ -1,5 +1,66 @@
 # ChatApp — React Native Mobile Chat Application
 
+---
+
+> [!IMPORTANT]
+> ## ⚠️ IMPORTANT — Read Before Running the App on Your Phone
+>
+> This is a **client-server application**. The Android APK is the **frontend only**.
+> The backend and database must be running separately on your computer.
+> The phone and computer **must be on the same Wi-Fi network**.
+>
+> ### Step 1 — Start the Backend on Your Computer
+>
+> Open a terminal and run:
+>
+> ```bash
+> cd Mobile_Application/server
+> npm install
+> npm run dev
+> ```
+>
+> Wait until you see:
+>
+> ```
+> Backend server listening on port 3001
+> Local:   http://localhost:3001
+> Network: http://<YOUR-LAN-IP>:3001   ← note this IP
+> ```
+>
+> ### Step 2 — Note Your Network IP and Port
+>
+> The line that says `Network: http://X.X.X.X:3001` shows your **LAN IP**.
+> Example: `http://10.28.144.159:3001`
+>
+> This is the URL you will enter in the app.
+>
+> ### Step 3 — Connect the App to the Backend
+>
+> 1. Install the APK on your Android phone ([Download APK](https://expo.dev/artifacts/eas/UYba_IdNAPJfc5dTxQofihKcyugk-Fq7QZkZpLrfHas.apk))
+> 2. Open the app — on the Login screen tap **"tap to configure"** (or the warning banner)
+> 3. Enter your Network URL from Step 2, e.g. `http://10.28.144.159:3001`
+> 4. Tap **Test Connection** — it should turn 🟢 green
+> 5. Tap **Save / Done**
+>
+> ### Step 4 — Sign In
+>
+> Use any of the pre-seeded demo accounts:
+>
+> | Username | Password |
+> |---|---|
+> | `rahul` | `password123` |
+> | `priya` | `password123` |
+> | `sneha` | `password123` |
+>
+> ### Requirements
+>
+> - ✅ Backend must be running on your computer (`npm run dev` in `server/`)
+> - ✅ Phone and computer must be on the **same Wi-Fi network**
+> - ✅ App must be configured with the correct `Network:` IP shown in the terminal
+> - ✅ Node.js 20+ must be installed on your computer
+
+---
+
 A full-stack real-time mobile chat application built with **React Native (Expo SDK 52)**, **Node.js + Express**, **WebSockets (`ws`)**, and **SQLite (`node:sqlite`)**.
 
 - **GitHub Repository:** [AmanRajSharma001/Mobile_Application](https://github.com/AmanRajSharma001/Mobile_Application)
